@@ -13,4 +13,5 @@ HTMLDialogElement.prototype.close = function () {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  localStorage.clear(); // the outbox and the query cache live there
 });
