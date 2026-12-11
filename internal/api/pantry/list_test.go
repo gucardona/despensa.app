@@ -1,6 +1,7 @@
 package pantry_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"despensa/internal/api/apitest"
@@ -97,15 +98,42 @@ func TestListMergesManualEntry(t *testing.T) {
 		t.Fatalf("entry: %+v", e)
 	}
 
-	// a manual quantity below the suggestion does not lower it
-	doOp(t, ana, "POST", ana.CPath("/list"), map[string]any{"opId": opID(2), "itemId": arroz.ID, "quantity": 1}, 200)
-	if e := findEntry(getList(t, ana), arroz.ID); e.Quantity != 1 || !e.Manual {
-		t.Fatalf("entry: %+v", e)
-	}
 	feijao := apitest.NewItem(t, ana, "feijao-carioca")
 	doOp(t, ana, "POST", ana.CPath("/list"), map[string]any{"opId": opID(3), "itemId": feijao.ID, "quantity": 2}, 200)
 	if e := findEntry(getList(t, ana), feijao.ID); e == nil || e.Quantity != 2 || !e.Manual || e.DaysLeft != nil {
 		t.Fatalf("manual only entry: %+v", e)
+	}
+}
+
+func TestListManualBelowSuggestionDoesNotLower(t *testing.T) {
+	_, ana := opApp(t)
+	arroz := apitest.NewItem(t, ana, "arroz-branco")
+	// two 5000 g packs bought on 11-12 and finished on 11-17 and 11-22: 10000 g in 10 days = 1000 g/day.
+	// Nothing is at home, so the need is 7 × 1000 = 7000 g = ceil(7000 / 5000) = 2 packs.
+	purchase(t, ana, arroz.ID, opID(101), "2026-11-12", 2)
+	finish(t, ana, arroz.ID, opID(102), "2026-11-17")
+	finish(t, ana, arroz.ID, opID(103), "2026-11-22")
+	if e := findEntry(getList(t, ana), arroz.ID); e == nil || e.Quantity != 2 || e.Manual {
+		t.Fatalf("suggestion: %+v", e)
+	}
+	// a manual 1 does not lower the suggested 2
+	doOp(t, ana, "POST", ana.CPath("/list"), map[string]any{"opId": opID(1), "itemId": arroz.ID, "quantity": 1}, 200)
+	if e := findEntry(getList(t, ana), arroz.ID); e == nil || e.Quantity != 2 || !e.Manual {
+		t.Fatalf("manual 1 over suggested 2: %+v", e)
+	}
+	// a manual 5 wins over it
+	doOp(t, ana, "POST", ana.CPath("/list"), map[string]any{"opId": opID(2), "itemId": arroz.ID, "quantity": 5}, 200)
+	if e := findEntry(getList(t, ana), arroz.ID); e == nil || e.Quantity != 5 || !e.Manual {
+		t.Fatalf("manual 5 over suggested 2: %+v", e)
+	}
+}
+
+func TestListEmptyIsEmptyArrays(t *testing.T) {
+	_, ana := opApp(t)
+	var raw map[string]json.RawMessage
+	ana.Do("GET", ana.CPath("/list"), nil, 200, &raw)
+	if string(raw["groups"]) != "[]" || string(raw["boughtToday"]) != "[]" {
+		t.Fatalf("groups %s, boughtToday %s", raw["groups"], raw["boughtToday"])
 	}
 }
 
@@ -137,12 +165,12 @@ func TestListIgnoresArchived(t *testing.T) {
 
 func TestListGroupsInCatalogOrder(t *testing.T) {
 	_, ana := opApp(t)
-	sabao := apitest.NewItem(t, ana, "sabao-em-po")      // Limpeza
-	feijao := apitest.NewItem(t, ana, "feijao-carioca")  // Mercearia, "Feijão carioca"
-	arroz := apitest.NewItem(t, ana, "arroz-branco")     // Mercearia, "Arroz"
-	tomate := apitest.NewItem(t, ana, "tomate")          // Hortifruti
-	acai := apitest.NewItem(t, ana, "extrato-de-tomate") // Mercearia, "Extrato de tomate"
-	for i, it := range []pantry.ItemDTO{sabao, feijao, arroz, tomate, acai} {
+	sabao := apitest.NewItem(t, ana, "sabao-em-po")         // Limpeza
+	feijao := apitest.NewItem(t, ana, "feijao-carioca")     // Mercearia, "Feijão carioca"
+	arroz := apitest.NewItem(t, ana, "arroz-branco")        // Mercearia, "Arroz"
+	tomate := apitest.NewItem(t, ana, "tomate")             // Hortifruti
+	extrato := apitest.NewItem(t, ana, "extrato-de-tomate") // Mercearia, "Extrato de tomate"
+	for i, it := range []pantry.ItemDTO{sabao, feijao, arroz, tomate, extrato} {
 		doOp(t, ana, "POST", ana.CPath("/list"), map[string]any{"opId": opID(i + 1), "itemId": it.ID, "quantity": 1}, 200)
 	}
 

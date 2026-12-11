@@ -125,7 +125,9 @@ func (s *Handler) listGroups(ctx context.Context, casaID int64, today time.Time)
 		if x.manualQ > 0 {
 			x.Manual = true
 			first, _, _ := strings.Cut(strings.TrimSpace(x.by), " ")
-			x.AddedBy = &first
+			if first != "" {
+				x.AddedBy = &first
+			}
 		}
 		byCat[x.category] = append(byCat[x.category], x.ListEntryDTO)
 	}
