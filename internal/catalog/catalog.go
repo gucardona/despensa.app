@@ -65,9 +65,9 @@ var loaded = sync.OnceValue(func() *index {
 	ix := &index{all: all, byKey: map[string]int{}, words: make([][]string, len(all))}
 	for i, e := range all {
 		ix.byKey[e.Key] = i
-		ix.words[i] = strings.Fields(Fold(e.Name))
+		ix.words[i] = words(e.Name)
 		for _, a := range e.Aliases {
-			ix.words[i] = append(ix.words[i], strings.Fields(Fold(a))...)
+			ix.words[i] = append(ix.words[i], words(a)...)
 		}
 	}
 	return ix
@@ -97,7 +97,7 @@ func ByKey(key string) (Entry, bool) {
 // of a word of the name or an alias. Names starting with q come first, then
 // the rest by name.
 func Search(q string, limit int) []Entry {
-	qw := strings.Fields(Fold(q))
+	qw := words(q)
 	if len(qw) == 0 || limit <= 0 {
 		return nil
 	}
@@ -147,4 +147,9 @@ func matchesAll(qw, words []string) bool {
 		}
 	}
 	return true
+}
+
+// words folds s and splits it into words, treating hyphens as separators.
+func words(s string) []string {
+	return strings.Fields(strings.ReplaceAll(Fold(s), "-", " "))
 }

@@ -92,3 +92,40 @@ func TestStaplesHaveYield(t *testing.T) {
 		}
 	}
 }
+
+// TestSearchHyphenatedNames checks that hyphens act as word separators in
+// names and queries.
+func TestSearchHyphenatedNames(t *testing.T) {
+	for q, want := range map[string]string{
+		"grao de bico": "Grão-de-bico",
+		"lava loucas":  "Lava-louças",
+		"lava-loucas":  "Lava-louças",
+		"couve flor":   "Couve-flor",
+		"lou":          "Lava-louças",
+	} {
+		found := false
+		for _, e := range Search(q, 10) {
+			if e.Name == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("Search(%q) did not find %q", q, want)
+		}
+	}
+}
+
+// TestFixedUnits checks entries whose measure was corrected.
+func TestFixedUnits(t *testing.T) {
+	for key, want := range map[string]struct{ cat, measure string }{
+		"fio-dental":      {"Higiene", "count"},
+		"esponja-de-aco":  {"Limpeza", "count"},
+		"leite-de-coco":   {"Mercearia", "volume"},
+		"ovos-de-codorna": {"Carnes e ovos", "count"},
+	} {
+		e, ok := ByKey(key)
+		if !ok || e.Measure != want.measure || e.Category != want.cat {
+			t.Errorf("%s: %+v", key, e)
+		}
+	}
+}
