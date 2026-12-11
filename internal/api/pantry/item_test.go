@@ -244,3 +244,47 @@ func TestItemForecastFromDiet(t *testing.T) {
 		t.Fatalf("archived item keeps its diet rate: %+v", got.Forecast)
 	}
 }
+
+// freeBody returns the body of a free item with the given name.
+func freeBody(name string) map[string]any {
+	return map[string]any{"name": name, "category": "Mercearia", "measure": "volume", "unitName": "garrafa", "unitContent": 900}
+}
+
+func TestNameMatchingIgnoresAccentsAndCase(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	ana.Do("POST", ana.CPath("/items"), freeBody("Óleo"), 201, nil)
+	var e errBody
+	ana.Do("POST", ana.CPath("/items"), freeBody("oleo"), 409, &e)
+	if e.Error.Message != "Já existe um item com esse nome." {
+		t.Fatalf("message %q", e.Error.Message)
+	}
+
+	var acu pantry.ItemDTO
+	ana.Do("POST", ana.CPath("/items"), freeBody("Açúcar"), 201, &acu)
+	ana.Do("PATCH", ana.CPath("/items/%d", acu.ID), map[string]any{"archived": true}, 200, nil)
+	var again pantry.ItemDTO
+	ana.Do("POST", ana.CPath("/items"), freeBody("AÇUCAR"), 200, &again)
+	if again.ID != acu.ID || again.Archived {
+		t.Fatalf("restore by folded name: %+v", again)
+	}
+
+	var sal pantry.ItemDTO
+	ana.Do("POST", ana.CPath("/items"), freeBody("Sal"), 201, &sal)
+	ana.Do("PATCH", ana.CPath("/items/%d", sal.ID), map[string]any{"name": "ÓLEO"}, 409, nil)
+	ana.Do("PATCH", ana.CPath("/items/%d", sal.ID), map[string]any{"archived": true}, 200, nil)
+	ana.Do("PATCH", ana.CPath("/items/%d", acu.ID), map[string]any{"archived": true}, 200, nil)
+	ana.Do("POST", ana.CPath("/items"), freeBody("Sal"), 200, nil) // restores Sal
+	ana.Do("PATCH", ana.CPath("/items/%d", acu.ID), map[string]any{"name": "sal", "archived": false}, 409, nil)
+}
+
+func TestPatchBadTypesGiveOneMessage(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	it := apitest.NewItem(t, ana, "arroz-branco")
+	var e errBody
+	ana.Do("PATCH", ana.CPath("/items/%d", it.ID), map[string]any{"yieldBp": "x", "forecastSource": 5}, 400, &e)
+	if e.Error.Fields["yieldBp"] != "deve ser um número" || e.Error.Fields["forecastSource"] != "deve ser um texto" {
+		t.Fatalf("fields: %+v", e.Error.Fields)
+	}
+}

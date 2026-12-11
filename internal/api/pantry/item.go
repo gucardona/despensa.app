@@ -297,6 +297,33 @@ func validateFields(fe httpx.FieldErrors, f *itemFields) {
 	}
 }
 
+// sameName returns the ids of the casa's items, other than exceptID, whose name equals name ignoring case
+// and accents; archived selects the archived items or the active ones. Newest first.
+func sameName(ctx context.Context, q httpx.Querier, casaID, exceptID int64, name string, archived bool) ([]int64, error) {
+	cond := `archived_at IS NULL`
+	if archived {
+		cond = `archived_at IS NOT NULL`
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id, name FROM items WHERE casa_id = ? AND id <> ? AND `+cond+` ORDER BY id DESC`, casaID, exceptID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() //nolint:errcheck,gosec // read-only rows
+	want := catalog.Fold(name)
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var n string
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		if catalog.Fold(n) == want {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
+}
+
 // errDuplicateName is the 409 for a name that an active item already has.
 var errDuplicateName = httpx.ErrConflict("Já existe um item com esse nome.")
 
@@ -339,6 +366,7 @@ func (s *Handler) createItem(w http.ResponseWriter, r *http.Request) error {
 
 	ctx, casaID := r.Context(), httpx.CasaIDFrom(r.Context())
 	var id int64
+	existing := false // the active item with the key was returned: nothing written
 	status := http.StatusCreated
 	err := s.InTx(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -346,31 +374,42 @@ func (s *Handler) createItem(w http.ResponseWriter, r *http.Request) error {
 			err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE casa_id = ? AND catalog_key = ? AND archived_at IS NULL`,
 				casaID, *in.CatalogKey).Scan(&id)
 			if err == nil {
-				status = http.StatusOK
+				status, existing = http.StatusOK, true
 				return nil
 			} else if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 		}
-		var activeID int64
-		err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE casa_id = ? AND lower(name) = lower(?) AND archived_at IS NULL`,
-			casaID, f.Name).Scan(&activeID)
-		if err == nil {
-			return errDuplicateName
-		} else if !errors.Is(err, sql.ErrNoRows) {
+		dup, err := sameName(ctx, tx, casaID, 0, f.Name, false)
+		if err != nil {
 			return err
 		}
+		if len(dup) > 0 {
+			return errDuplicateName
+		}
 		// an archived item with the key or the name comes back, with its history
-		err = tx.QueryRowContext(ctx, `
-			SELECT id FROM items WHERE casa_id = ?1 AND archived_at IS NOT NULL
-			  AND (catalog_key = ?2 OR lower(name) = lower(?3))
-			ORDER BY (catalog_key = ?2) DESC, id DESC LIMIT 1`, casaID, in.CatalogKey, f.Name).Scan(&id)
-		if err == nil {
+		err = nil
+		id = 0
+		if in.CatalogKey != nil {
+			err = tx.QueryRowContext(ctx, `SELECT id FROM items WHERE casa_id = ? AND catalog_key = ? AND archived_at IS NOT NULL ORDER BY id DESC LIMIT 1`,
+				casaID, *in.CatalogKey).Scan(&id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if id == 0 {
+			archived, err := sameName(ctx, tx, casaID, 0, f.Name, true)
+			if err != nil {
+				return err
+			}
+			if len(archived) > 0 {
+				id = archived[0]
+			}
+		}
+		if id != 0 {
 			status = http.StatusOK
 			_, err = tx.ExecContext(ctx, `UPDATE items SET archived_at = NULL, updated_at = ? WHERE id = ?`,
 				s.Now().UTC().Format(httpx.TSLayout), id)
-			return err
-		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		return tx.QueryRowContext(ctx, `
@@ -390,7 +429,9 @@ func (s *Handler) createItem(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	s.Mutated(r)
+	if !existing {
+		s.Mutated(r)
+	}
 	httpx.WriteJSON(w, status, it)
 	return nil
 }
@@ -455,8 +496,9 @@ func (s *Handler) updateItem(w http.ResponseWriter, r *http.Request) error {
 				var v int64
 				if json.Unmarshal(in.YieldBp, &v) != nil {
 					fe.Add("yieldBp", "deve ser um número")
+				} else {
+					f.YieldBp = &v
 				}
-				f.YieldBp = &v
 			}
 		}
 		if in.ForecastSource != nil {
@@ -465,8 +507,9 @@ func (s *Handler) updateItem(w http.ResponseWriter, r *http.Request) error {
 				var v string
 				if json.Unmarshal(in.ForecastSource, &v) != nil {
 					fe.Add("forecastSource", "deve ser um texto")
+				} else {
+					f.ForecastSource = &v
 				}
-				f.ForecastSource = &v
 			}
 		}
 		validateFields(fe, &f)
@@ -478,13 +521,12 @@ func (s *Handler) updateItem(w http.ResponseWriter, r *http.Request) error {
 			archived = *in.Archived
 		}
 		if !archived {
-			var other int64
-			err := tx.QueryRowContext(ctx, `SELECT id FROM items WHERE casa_id = ? AND id <> ? AND lower(name) = lower(?) AND archived_at IS NULL`,
-				casaID, id, f.Name).Scan(&other)
-			if err == nil {
-				return errDuplicateName
-			} else if !errors.Is(err, sql.ErrNoRows) {
+			dup, err := sameName(ctx, tx, casaID, id, f.Name, false)
+			if err != nil {
 				return err
+			}
+			if len(dup) > 0 {
+				return errDuplicateName
 			}
 		}
 		now := s.Now().UTC().Format(httpx.TSLayout)
