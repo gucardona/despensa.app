@@ -122,3 +122,9 @@ func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int
 	}
 	return out, nil
 }
+
+// Forecasts computes the forecast of each item in itemIDs (items of the casa) for the packages that
+// need the same numbers as the pantry, such as the diet totals.
+func (s *Handler) Forecasts(ctx context.Context, q httpx.Querier, casaID int64, itemIDs []int64) (map[int64]forecast.Result, error) {
+	return s.loadForecasts(ctx, q, casaID, itemIDs, s.today())
+}

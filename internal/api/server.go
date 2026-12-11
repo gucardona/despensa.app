@@ -10,6 +10,7 @@ import (
 
 	"despensa/internal/api/auth"
 	"despensa/internal/api/casa"
+	"despensa/internal/api/diet"
 	"despensa/internal/api/httpx"
 	"despensa/internal/api/pantry"
 	"despensa/internal/config"
@@ -22,13 +23,14 @@ type Server struct {
 	casa   *casa.Handler
 	auth   *auth.Handler
 	pantry *pantry.Handler
+	diet   *diet.Handler
 }
 
 // New returns a Server ready to route requests.
 func New(db *sql.DB, cfg config.Config, bus *events.Bus, log *slog.Logger) *Server {
 	env := &httpx.Env{DB: db, Cfg: cfg, Bus: bus, Log: log, Now: time.Now}
 	c := &casa.Handler{Env: env}
-	return &Server{Env: env, casa: c, auth: auth.New(env, httpx.NewRateLimiter(10, 15*time.Minute), c), pantry: &pantry.Handler{Env: env}}
+	return &Server{Env: env, casa: c, auth: auth.New(env, httpx.NewRateLimiter(10, 15*time.Minute), c), pantry: &pantry.Handler{Env: env}, diet: &diet.Handler{Env: env}}
 }
 
 // Routes returns the handler for every route: the API, /healthz and the web app served from spa,
@@ -46,6 +48,7 @@ func (s *Server) Routes(spa fs.FS) http.Handler {
 
 	s.casa.Routes(mux, user, inCasa)
 	s.pantry.Routes(mux, inCasa)
+	s.diet.Routes(mux, inCasa)
 
 	mux.HandleFunc("GET /healthz", s.healthz)
 	mux.Handle("/api/", public(func(http.ResponseWriter, *http.Request) error { return httpx.ErrNotFound }))
