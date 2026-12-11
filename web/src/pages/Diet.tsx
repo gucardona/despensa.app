@@ -38,12 +38,13 @@ export function Diet() {
           {canEdit && <button type="button" className="chip" aria-label={`Editar ${m.name}`} onClick={() => setMeal(m)}>Editar</button>}
           {m.entries.length > 0 && (
             <ListGroup>
-              {m.entries.map((e) => {
-                const text = <EntryText entry={e} />;
-                return canEdit
-                  ? <button type="button" className="row" key={e.id} onClick={() => setAdding({ meal: m, entry: e })}>{text}</button>
-                  : <div className="row" key={e.id}>{text}</div>;
-              })}
+              {m.entries.map((e) =>
+                canEdit ? (
+                  <button type="button" className="row" key={e.id} onClick={() => setAdding({ meal: m, entry: e })}><EntryText entry={e} /></button>
+                ) : (
+                  <div className="row" key={e.id}><EntryText entry={e} /></div>
+                ),
+              )}
             </ListGroup>
           )}
           {canEdit && <button type="button" className="btn ghost full" aria-label={`Adicionar à dieta: ${m.name}`} onClick={() => setAdding({ meal: m })}>Adicionar à dieta</button>}
