@@ -1,6 +1,7 @@
 package casa_test
 
 import (
+	"strings"
 	"testing"
 
 	"despensa/internal/api/apitest"
@@ -125,4 +126,39 @@ func TestCreateCasaValidation(t *testing.T) {
 	var w casa.CasaDTO
 	ana.Do("POST", "/api/casas", map[string]any{"name": "Viagem"}, 201, &w)
 	ana.Do("GET", "/api/casas/"+apitest.Itoa(w.ID)+"/members", nil, 200, nil)
+}
+
+// TestNewCasaIsSeeded checks that a new casa starts with the default settings and four meals.
+func TestNewCasaIsSeeded(t *testing.T) {
+	app := apitest.New(t)
+	ana := app.Register("Ana", "ana@example.com")
+	var created casa.CasaDTO
+	ana.Do("POST", "/api/casas", map[string]any{"name": "Casa"}, 201, &created)
+	id := apitest.Itoa(created.ID)
+
+	if n := apitest.CountRows(t, app, `SELECT count(*) FROM casa_settings WHERE casa_id = `+id+
+		` AND period_days = 7 AND forecast_source = 'auto'`); n != 1 {
+		t.Fatalf("default settings rows = %d, want 1", n)
+	}
+	rows, err := app.Server().DB.Query(`SELECT name FROM meals WHERE casa_id = ? ORDER BY position`, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var got []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, n)
+	}
+	want := []string{"Café da manhã", "Almoço", "Lanche", "Jantar"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("meals = %v, want %v", got, want)
+	}
+	// The personal casa made at sign-up is seeded too.
+	if n := apitest.CountRows(t, app, `SELECT count(*) FROM casa_settings`); n != 2 {
+		t.Fatalf("settings rows = %d, want 2", n)
+	}
 }

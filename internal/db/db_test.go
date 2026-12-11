@@ -110,8 +110,8 @@ func TestOpenCreatesBaselineSchema(t *testing.T) {
 	}
 	var tables int
 	_ = d.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`).Scan(&tables)
-	if tables != 5 {
-		t.Errorf("%d tables, want the 5 of the baseline", tables)
+	if tables != 13 {
+		t.Errorf("%d tables, want the 13 of the baseline", tables)
 	}
 	var v int
 	_ = d.QueryRow(`PRAGMA user_version`).Scan(&v)
@@ -198,4 +198,42 @@ func TestInviteCodeUserDeletedKeepsTheCode(t *testing.T) {
 	if n != 1 {
 		t.Fatal("deleting the user should keep the used code, with used_by set to NULL")
 	}
+}
+
+// TestSchemaV1Tables checks that a fresh database has every v1 table and user_version 1.
+func TestSchemaV1Tables(t *testing.T) {
+	d := openTemp(t)
+	tables := []string{
+		"users", "sessions", "invite_codes", "casas", "casa_members",
+		"casa_settings", "items", "purchases", "units", "list_entries", "ops", "meals", "diet_entries",
+	}
+	for _, name := range tables {
+		var n int
+		if err := d.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != 1 {
+			t.Errorf("table %s: found %d, want 1", name, n)
+		}
+	}
+	var v int
+	if err := d.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != 1 {
+		t.Errorf("user_version = %d, want 1", v)
+	}
+}
+
+// TestItemNameUniqueOnlyWhileActive checks that an archived item can share its name with a new one.
+func TestItemNameUniqueOnlyWhileActive(t *testing.T) {
+	d := openTemp(t)
+	mustExec(t, d, `INSERT INTO casas (id, name) VALUES (1, 'W')`)
+	const ins = `INSERT INTO items (casa_id, name, category, measure, unit_name, unit_content) VALUES (1, 'Arroz', 'Mercearia', 'mass', 'pacote', 5000)`
+	mustExec(t, d, ins)
+	if _, err := d.Exec(ins); err == nil || !strings.Contains(err.Error(), "UNIQUE") {
+		t.Fatalf("second active Arroz: err = %v, want a unique violation", err)
+	}
+	mustExec(t, d, `UPDATE items SET archived_at = '2026-01-01T00:00:00Z' WHERE name = 'Arroz'`)
+	mustExec(t, d, ins)
 }
