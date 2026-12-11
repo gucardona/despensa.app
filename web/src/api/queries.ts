@@ -1,15 +1,59 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
+import { fold } from "../lib/fold";
+import { useDebounced } from "../lib/useDebounced";
 import { api } from "./client";
-import type { Me, Member } from "./types";
+import type { CatalogSearch, ItemDetailDTO, ItemDTO, ListDTO, Me, Member, MealsDTO, Settings } from "./types";
 
 // Every data key of a casa starts with ["casa", id], so a single invalidation refreshes everything.
+// Key shapes (what the cache and the outbox of Task 13 invalidate):
+//   ["casa", id, "members"]
+//   ["casa", id, "items", "active" | "all"]      item lists; ["casa", id, "items"] refreshes lists and details
+//   ["casa", id, "items", "detail", itemId]      one item with its history
+//   ["casa", id, "list"]                         the shopping list
+//   ["casa", id, "meals"]                        meals, diet entries and the per-item need
+//   ["casa", id, "settings"]
+//   ["casa", id, "catalog", foldedQuery]         catalog search; depends on the items, so ["casa", id, "items"] changes should also drop it
 const c = (id: number, ...rest: unknown[]) => ["casa", id, ...rest] as const;
 
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000 });
 
 export const useMembers = (id: number) =>
   useQuery({ queryKey: c(id, "members"), queryFn: () => api.get<Member[]>(`/casas/${id}/members`), staleTime: 60_000, enabled: id > 0 });
+
+/** The active items of the casa, or all of them (archived too) with `archived`. */
+export const useItems = (id: number, archived = false) =>
+  useQuery({
+    queryKey: c(id, "items", archived ? "all" : "active"),
+    queryFn: () => api.get<ItemDTO[]>(`/casas/${id}/items${archived ? "?archived=1" : ""}`),
+    enabled: id > 0,
+  });
+
+/** One item with its unit history. */
+export const useItem = (id: number, itemId: number) =>
+  useQuery({ queryKey: c(id, "items", "detail", itemId), queryFn: () => api.get<ItemDetailDTO>(`/casas/${id}/items/${itemId}`), enabled: id > 0 && itemId > 0 });
+
+/** The shopping list for the casa's period, with what was bought today. */
+export const useList = (id: number) => useQuery({ queryKey: c(id, "list"), queryFn: () => api.get<ListDTO>(`/casas/${id}/list`), enabled: id > 0 });
+
+/** The meals with their diet entries and the daily need per item. */
+export const useMeals = (id: number) => useQuery({ queryKey: c(id, "meals"), queryFn: () => api.get<MealsDTO>(`/casas/${id}/meals`), enabled: id > 0 });
+
+/** The casa's forecast settings (shopping period and default source). */
+export const useSettings = (id: number) =>
+  useQuery({ queryKey: c(id, "settings"), queryFn: () => api.get<Settings>(`/casas/${id}/settings`), staleTime: 60_000, enabled: id > 0 });
+
+/** Searches the casa's items and the built-in catalog; asks 150 ms after the typing stopped, and not at all for an empty box. */
+export function useCatalogSearch(id: number, q: string) {
+  const term = useDebounced(q.trim(), 150);
+  const key = fold(term);
+  return useQuery({
+    queryKey: c(id, "catalog", key),
+    queryFn: () => api.get<CatalogSearch>(`/casas/${id}/catalog?q=${encodeURIComponent(term)}`),
+    enabled: id > 0 && key !== "",
+    placeholderData: keepPreviousData,
+  });
+}
 
 /** Refreshes the active casa's data (and `me`, which carries the casas' name and role). */
 export function useRefresh() {
