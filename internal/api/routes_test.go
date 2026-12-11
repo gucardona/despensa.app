@@ -62,6 +62,8 @@ var routeTable = []probe{
 	{"POST", "/api/casas/{casaID}/items/999999/purchase", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
 	{"POST", "/api/casas/{casaID}/items/999999/finish", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
 	{"PUT", "/api/casas/{casaID}/items/999999/stock", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"GET", "/api/casas/{casaID}/list", "reader", 401, 404, 200, 200, 200, [5]string{"unauthenticated", "not_found", "", "", ""}},
+	{"DELETE", "/api/casas/{casaID}/list/999999", "editor", 401, 404, 403, 404, 404, [5]string{"unauthenticated", "not_found", "forbidden", "not_found", "not_found"}},
 	{"POST", "/api/casas/{casaID}/list", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
 	{"POST", "/api/casas/{casaID}/ops", "editor", 401, 404, 403, 200, 200, [5]string{"unauthenticated", "not_found", "forbidden", "", ""}},
 	{"POST", "/api/casas/{casaID}/ops/op-missing-1/undo", "editor", 401, 404, 403, 404, 404, [5]string{"unauthenticated", "not_found", "forbidden", "not_found", "not_found"}},

@@ -26,6 +26,8 @@ func (s *Handler) Routes(mux *http.ServeMux, inCasa httpx.RouteWrap) {
 	mux.Handle("POST "+base+"/items/{id}/purchase", inCasa(httpx.RoleEditor, s.purchaseItem))
 	mux.Handle("POST "+base+"/items/{id}/finish", inCasa(httpx.RoleEditor, s.finishItem))
 	mux.Handle("PUT "+base+"/items/{id}/stock", inCasa(httpx.RoleEditor, s.setStock))
+	mux.Handle("GET "+base+"/list", inCasa(httpx.RoleReader, s.getList))
+	mux.Handle("DELETE "+base+"/list/{itemID}", inCasa(httpx.RoleEditor, s.deleteListEntry))
 	mux.Handle("POST "+base+"/list", inCasa(httpx.RoleEditor, s.addToList))
 	mux.Handle("POST "+base+"/ops/{opId}/undo", inCasa(httpx.RoleEditor, s.undoOpRoute))
 	mux.Handle("POST "+base+"/ops", inCasa(httpx.RoleEditor, s.applyOps))
