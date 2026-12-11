@@ -29,4 +29,9 @@ describe("Segmented", () => {
     await userEvent.click(screen.getByRole("button", { name: "Gasto" }));
     expect(onChange).toHaveBeenLastCalledWith("expense");
   });
+
+  it("disables every option when disabled", () => {
+    render(<Segmented label="Tipo" value="expense" onChange={vi.fn()} options={[...options]} disabled />);
+    expect(screen.getAllByRole("button").every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+  });
 });
