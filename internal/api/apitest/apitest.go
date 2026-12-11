@@ -26,6 +26,7 @@ import (
 
 	"despensa/internal/api"
 	"despensa/internal/api/auth"
+	"despensa/internal/api/pantry"
 	"despensa/internal/config"
 	"despensa/internal/db"
 	"despensa/internal/events"
@@ -295,4 +296,20 @@ func CountRows(t *testing.T, app *App, query string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// NewItem adds the catalog entry with the given key to the client's casa and returns the item.
+func NewItem(t *testing.T, c *Client, catalogKey string) pantry.ItemDTO {
+	t.Helper()
+	var it pantry.ItemDTO
+	c.Do("POST", c.CPath("/items"), map[string]any{"catalogKey": catalogKey}, 201, &it)
+	return it
+}
+
+// Item returns the item with the given id from the client's casa.
+func Item(t *testing.T, c *Client, id int64) pantry.ItemDTO {
+	t.Helper()
+	var it pantry.ItemDTO
+	c.Do("GET", c.CPath("/items/%d", id), nil, 200, &it)
+	return it
 }
