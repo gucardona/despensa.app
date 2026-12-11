@@ -1,0 +1,28 @@
+[Unit]
+Description=despensa.app (%i)
+After=network-online.target
+
+[Service]
+User=despensa
+# read by systemd as root before switching user, so the file can be root-only (chmod 600)
+EnvironmentFile=/etc/despensa/%i.env
+ExecStart=/opt/despensa/%i/current/despensa
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/despensa/%i
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+LockPersonality=true
+RestrictNamespaces=true
+
+[Install]
+WantedBy=multi-user.target
