@@ -27,20 +27,22 @@ type ForecastDTO struct {
 
 // ItemDTO is an item as the API returns it.
 type ItemDTO struct {
-	ID             int64       `json:"id"`
-	CatalogKey     *string     `json:"catalogKey"`
-	Name           string      `json:"name"`
-	Category       string      `json:"category"`
-	Measure        string      `json:"measure"`
-	UnitName       string      `json:"unitName"`
-	UnitContent    int64       `json:"unitContent"`
-	Weighed        bool        `json:"weighed"`
-	YieldBp        *int64      `json:"yieldBp"`
-	ForecastSource *string     `json:"forecastSource"`
-	Note           string      `json:"note"`
-	Archived       bool        `json:"archived"`
-	UnitsAtHome    int         `json:"unitsAtHome"`
-	Forecast       ForecastDTO `json:"forecast"`
+	ID             int64   `json:"id"`
+	CatalogKey     *string `json:"catalogKey"`
+	Name           string  `json:"name"`
+	Category       string  `json:"category"`
+	Measure        string  `json:"measure"`
+	UnitName       string  `json:"unitName"`
+	UnitContent    int64   `json:"unitContent"`
+	Weighed        bool    `json:"weighed"`
+	YieldBp        *int64  `json:"yieldBp"`
+	ForecastSource *string `json:"forecastSource"`
+	Note           string  `json:"note"`
+	Archived       bool    `json:"archived"`
+	UnitsAtHome    int     `json:"unitsAtHome"`
+	// ContentAtHome is the sum of the content of the unfinished units, in base units (g, ml or un).
+	ContentAtHome int64       `json:"contentAtHome"`
+	Forecast      ForecastDTO `json:"forecast"`
 }
 
 // UnitDTO is one unit in the history of an item.
@@ -104,7 +106,7 @@ func (s *Handler) withForecasts(ctx context.Context, q httpx.Querier, casaID int
 	for i, it := range items {
 		ids[i] = it.ID
 	}
-	fc, err := s.loadForecasts(ctx, q, casaID, ids, s.today())
+	fc, content, err := s.loadForecastsAndContent(ctx, q, casaID, ids, s.today())
 	if err != nil {
 		return err
 	}
@@ -112,6 +114,7 @@ func (s *Handler) withForecasts(ctx context.Context, q httpx.Querier, casaID int
 		r := fc[items[i].ID]
 		items[i].Forecast = forecastDTO(r)
 		items[i].UnitsAtHome = r.UnitsAtHome
+		items[i].ContentAtHome = content[items[i].ID]
 	}
 	return nil
 }

@@ -288,3 +288,50 @@ func TestPatchBadTypesGiveOneMessage(t *testing.T) {
 		t.Fatalf("fields: %+v", e.Error.Fields)
 	}
 }
+
+func TestContentAtHome(t *testing.T) {
+	_, ana := opApp(t)
+	arroz := apitest.NewItem(t, ana, "arroz-branco")
+	if arroz.ContentAtHome != 0 || arroz.UnitsAtHome != 0 {
+		t.Fatalf("no units: %+v", arroz)
+	}
+	doOp(t, ana, "POST", ana.CPath("/items/%d/purchase", arroz.ID), map[string]any{"opId": opID(1), "occurredOn": "2026-12-01", "quantity": 2}, 200)
+	doOp(t, ana, "POST", ana.CPath("/items/%d/purchase", arroz.ID), map[string]any{"opId": opID(2), "occurredOn": "2026-12-02", "quantity": 1, "content": 1000}, 200)
+	got := apitest.Item(t, ana, arroz.ID)
+	if got.ContentAtHome != 11000 || got.UnitsAtHome != 3 {
+		t.Fatalf("after purchases: %d g, %d units", got.ContentAtHome, got.UnitsAtHome)
+	}
+	finish(t, ana, arroz.ID, opID(3), "2026-12-05")
+	got = apitest.Item(t, ana, arroz.ID)
+	if got.ContentAtHome != 6000 || got.UnitsAtHome != 2 {
+		t.Fatalf("after finish: %d g, %d units", got.ContentAtHome, got.UnitsAtHome)
+	}
+
+	var tomate pantry.ItemDTO
+	ana.Do("POST", ana.CPath("/items"), map[string]any{"catalogKey": "tomate"}, 201, &tomate)
+	if !tomate.Weighed {
+		t.Fatal("catalog tomate should be weighed")
+	}
+	doOp(t, ana, "POST", ana.CPath("/items/%d/purchase", tomate.ID), map[string]any{"opId": opID(4), "occurredOn": "2026-12-09", "quantity": 1, "content": 1200}, 200)
+	if got := apitest.Item(t, ana, tomate.ID); got.ContentAtHome != 1200 || got.UnitsAtHome != 1 {
+		t.Fatalf("weighed lot: %d, %d units", got.ContentAtHome, got.UnitsAtHome)
+	}
+
+	var list []pantry.ItemDTO
+	ana.Do("GET", ana.CPath("/items"), nil, 200, &list)
+	var res struct {
+		Items []pantry.ItemDTO `json:"items"`
+	}
+	ana.Do("GET", ana.CPath("/catalog?q=arroz"), nil, 200, &res)
+	for _, set := range [][]pantry.ItemDTO{list, res.Items} {
+		var found bool
+		for _, it := range set {
+			if it.ID == arroz.ID {
+				found = it.ContentAtHome == 6000
+			}
+		}
+		if !found {
+			t.Fatalf("list or search lacks contentAtHome 6000: %+v", set)
+		}
+	}
+}
