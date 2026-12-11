@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useItem } from "../../api/queries";
 import type { ForecastDTO, ItemDetailDTO, ItemDTO, UnitDTO } from "../../api/types";
@@ -15,9 +15,16 @@ type Source = "default" | "auto" | "consumption" | "diet";
 
 /** The content of the item sheet: forecasts, stock, history and the item's own settings. */
 export function ItemSheet({ itemId, onClose }: { itemId: number; onClose: () => void }) {
-  const { data: item } = useItem(useApp().casa.id, itemId);
+  const { data: item, isError } = useItem(useApp().casa.id, itemId);
   const [view, setView] = useState<"detail" | "stock">("detail");
 
+  if (isError)
+    return (
+      <div>
+        <p className="error" role="alert">Item não encontrado</p>
+        <div className="actions"><button type="button" className="btn ghost full" onClick={onClose}>Fechar</button></div>
+      </div>
+    );
   if (!item) return <p className="meta" role="status">Carregando…</p>;
   if (view === "stock") return <StockSheet item={item} onBack={() => setView("detail")} onDone={() => setView("detail")} />;
   return <Detail item={item} onClose={onClose} onStock={() => setView("stock")} />;
@@ -33,11 +40,13 @@ function Detail({ item, onClose, onStock }: { item: ItemDetailDTO; onClose: () =
   const f: ForecastDTO = item.forecast;
   const source: Source = item.forecastSource ?? "default";
   const hasStock = item.unitsAtHome > 0;
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
 
   return (
     <div>
       <div className="sheet-head">
-        <h2 className="sheet-title">{item.name}</h2>
+        <h2 className="sheet-title" ref={heading} tabIndex={-1}>{item.name}</h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">✕</button>
       </div>
       <p className="meta">{itemLine(item)}</p>
@@ -108,22 +117,38 @@ function unitText(item: ItemDTO, u: UnitDTO): string {
 /** The note, unit name, content and yield of the item; sends only what changed. */
 function Settings({ item }: { item: ItemDTO }) {
   const { casa } = useApp();
-  const { run, busy } = useAction();
+  const { run, busy, error } = useAction();
+  const [invalid, setInvalid] = useState("");
   const [note, setNote] = useState(item.note);
   const [unitName, setUnitName] = useState(item.unitName);
   const [content, setContent] = useState(String(item.unitContent));
   const [yieldPct, setYieldPct] = useState(item.yieldBp === null ? "" : String(item.yieldBp / 100));
 
   const patch: Record<string, unknown> = {};
+  let problem = "";
   if (note !== item.note) patch.note = note;
-  if (unitName.trim() !== item.unitName) patch.unitName = unitName.trim();
-  if (content !== String(item.unitContent)) patch.unitContent = Number(content);
-  const bp = yieldPct.trim() === "" ? null : Math.round(Number(yieldPct.replace(",", ".")) * 100);
-  if (bp !== item.yieldBp) patch.yieldBp = bp;
+  if (unitName.trim() !== item.unitName) {
+    if (unitName.trim() === "") problem = "Informe o nome da unidade.";
+    patch.unitName = unitName.trim();
+  }
+  if (content !== String(item.unitContent)) {
+    const n = Number(content);
+    if (!Number.isInteger(n) || n <= 0) problem ||= "O conteúdo da unidade deve ser um número maior que zero.";
+    patch.unitContent = n;
+  }
+  const pct = Number(yieldPct.trim().replace(",", "."));
+  const bp = yieldPct.trim() === "" ? null : Math.round(pct * 100);
+  if (bp !== item.yieldBp) {
+    if (bp !== null && !Number.isFinite(pct)) problem ||= "O rendimento deve ser um número.";
+    else if (bp !== null && bp < 10000) problem ||= "O rendimento deve ser de pelo menos 100%.";
+    patch.yieldBp = bp;
+  }
   const dirty = Object.keys(patch).length > 0;
 
   function submit(e: FormEvent) {
     e.preventDefault();
+    setInvalid(problem);
+    if (problem) return;
     void run(() => api.patch(`/casas/${casa.id}/items/${item.id}`, patch), "Item salvo");
   }
 
@@ -148,6 +173,7 @@ function Settings({ item }: { item: ItemDTO }) {
         <label htmlFor="it-yield" className="lr-label">Rendimento (%)</label>
         <input id="it-yield" className="desc-input" inputMode="decimal" placeholder="sem rendimento" value={yieldPct} onChange={(e) => setYieldPct(e.target.value)} />
       </div>
+      {(invalid || error) && <p className="error" role="alert">{invalid || error}</p>}
       {dirty && <div className="actions"><button type="submit" className="btn full" disabled={busy}>Salvar</button></div>}
     </form>
   );

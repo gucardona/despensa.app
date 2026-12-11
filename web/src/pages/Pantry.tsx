@@ -17,7 +17,7 @@ export function Pantry() {
   const [openId, setOpenId] = useState<number | null>(null);
 
   const archived = (data ?? []).filter((i) => i.archived);
-  const shown = (data ?? []).filter((i) => showArchived || !i.archived);
+  const shown = (data ?? []).filter((i) => (i.archived ? showArchived : i.unitsAtHome > 0 || i.forecast.used !== ""));
   const out = shown.filter((i) => i.unitsAtHome <= 0);
   const categories = [...new Set(shown.filter((i) => i.unitsAtHome > 0).map((i) => i.category))].sort(categoryOrder);
 

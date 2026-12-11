@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ItemDTO } from "../../api/types";
 import { Segmented } from "../../ui/Segmented";
 import { useItemOps } from "./useItemOps";
@@ -11,8 +11,11 @@ export function StockSheet({ item, onBack, onDone }: { item: ItemDTO; onBack: ()
   const [units, setUnits] = useState(item.unitsAtHome);
   const [reason, setReason] = useState<"used" | "discarded">("used");
   const [busy, setBusy] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => heading.current?.focus(), []);
   const lowering = units < item.unitsAtHome;
   const noun = item.weighed ? "Lotes em casa" : "Unidades em casa";
+  const one = item.weighed ? "Um lote" : "Uma unidade";
 
   async function save() {
     setBusy(true);
@@ -25,14 +28,14 @@ export function StockSheet({ item, onBack, onDone }: { item: ItemDTO; onBack: ()
     <div>
       <div className="sheet-head">
         <button type="button" className="chip" onClick={onBack}>Voltar</button>
-        <h2 className="sheet-title">Ajustar estoque</h2>
+        <h2 className="sheet-title" ref={heading} tabIndex={-1}>Ajustar estoque</h2>
       </div>
       <p className="meta">{item.name}</p>
       <div className="field-row">
         <span className="lr-label" id="stock-label">{noun}</span>
-        <button type="button" className="icon-btn" aria-label="Uma unidade a menos" disabled={units <= 0} onClick={() => setUnits(units - 1)}>−</button>
+        <button type="button" className="icon-btn" aria-label={`${one} a menos`} disabled={units <= 0} onClick={() => setUnits(units - 1)}>−</button>
         <output className="stock-count" aria-labelledby="stock-label">{units}</output>
-        <button type="button" className="icon-btn" aria-label="Uma unidade a mais" disabled={units >= MAX} onClick={() => setUnits(units + 1)}>+</button>
+        <button type="button" className="icon-btn" aria-label={`${one} a mais`} disabled={units >= MAX} onClick={() => setUnits(units + 1)}>+</button>
       </div>
       {lowering && (
         <>

@@ -11,7 +11,7 @@ const item = (over: Partial<ItemDTO> = {}): ItemDTO => ({
   yieldBp: null, forecastSource: null, note: "", archived: false, unitsAtHome: 2, contentAtHome: 10000, forecast: { ...forecast, daysLeft: 4 }, ...over,
 });
 const arroz = item();
-const feijao = item({ id: 2, name: "Feijão", unitsAtHome: 0, contentAtHome: 0, forecast: { ...forecast, daysLeft: 0 } });
+const feijao = item({ id: 2, name: "Feijão", unitsAtHome: 0, contentAtHome: 0, forecast: { ...forecast, used: "diet", dietRate: 100, daysLeft: 0 } });
 const detail = (it: ItemDTO, history: ItemDetailDTO["history"] = []): ItemDetailDTO => ({ ...it, history });
 
 /** Routes the API: items for the list, one detail per id, and a recorder for the writes. */
@@ -98,6 +98,16 @@ describe("Em casa", () => {
     expect(await screen.findByText("O que vocês têm em casa e quanto dura.")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Adicionar item" }));
     expect(ctx.openAdd).toHaveBeenCalled();
+  });
+
+  it("lists an item with no stock only when it has a forecast", async () => {
+    api([arroz, item({ id: 5, name: "Quinoa", unitsAtHome: 0, contentAtHome: 0 }), item({ id: 6, name: "Aveia", archived: true })]);
+    const user = userEvent.setup();
+    renderApp(<Pantry />);
+    await screen.findByText("Arroz");
+    expect(screen.queryByText("Quinoa")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Mostrar arquivados (1)" }));
+    expect(screen.getByText("Aveia")).toBeTruthy();
   });
 
   it("hides archived items behind a chip", async () => {
@@ -208,6 +218,71 @@ describe("item detail", () => {
     await user.click(screen.getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(writes(f)).toHaveLength(1));
     expect(bodyOf(f, f.mock.calls.indexOf(writes(f)[0]))).toEqual({ note: "marca X", unitName: "saco" });
+  });
+
+  it("shows the error of a failed save and keeps the form", async () => {
+    mockFetch((url, init) => (init.method === "PATCH" ? { status: 400, body: { error: { code: "validation", message: "Dados inválidos", fields: { note: "muito longa" } } } } : url.endsWith("/items/1") ? { body: detail(arroz) } : { body: [arroz] }));
+    const user = userEvent.setup();
+    renderApp(<Pantry />);
+    await user.click(await screen.findByRole("button", { name: /^Arroz/ }));
+    await user.type(await screen.findByLabelText("Observação"), "x");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("muito longa");
+    expect((screen.getByLabelText("Observação") as HTMLInputElement).value).toBe("x");
+  });
+
+  it("does not send a yield that is not a number, nor one below 100%", async () => {
+    const { f, user } = await open(item({ yieldBp: 25000 }));
+    const y = await screen.findByLabelText("Rendimento (%)");
+    await user.clear(y);
+    await user.type(y, "abc");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/rendimento/i);
+    expect(writes(f)).toHaveLength(0);
+    await user.clear(y);
+    await user.type(y, "50");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/100/);
+    expect(writes(f)).toHaveLength(0);
+  });
+
+  it("does not send an empty unit name or a zero content", async () => {
+    const { f, user } = await open();
+    await user.clear(await screen.findByLabelText("Unidade de compra"));
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    await user.type(screen.getByLabelText("Unidade de compra"), "pacote");
+    await user.clear(screen.getByLabelText("Conteúdo da unidade (g)"));
+    await user.type(screen.getByLabelText("Conteúdo da unidade (g)"), "0");
+    await user.click(screen.getByRole("button", { name: "Salvar" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/conteúdo/i);
+    expect(writes(f)).toHaveLength(0);
+  });
+
+  it("moves focus to the heading of each view", async () => {
+    const { user } = await open();
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Arroz" }));
+    await user.click(screen.getByRole("button", { name: "Ajustar estoque" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Ajustar estoque" }));
+    await user.click(screen.getByRole("button", { name: "Voltar" }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Arroz" }));
+  });
+
+  it("speaks of lots for a weighed item's stepper", async () => {
+    const { user } = await open(item({ weighed: true, unitName: "kg", unitsAtHome: 1, contentAtHome: 1000 }));
+    await user.click(await screen.findByRole("button", { name: "Ajustar estoque" }));
+    expect(screen.getByRole("button", { name: "Um lote a menos" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Um lote a mais" })).toBeTruthy();
+  });
+
+  it("says when the item is not found", async () => {
+    mockFetch((url) => (/\/items\/1$/.test(url) ? { status: 404, body: { error: { code: "not_found", message: "x" } } } : { body: [arroz] }));
+    const user = userEvent.setup();
+    renderApp(<Pantry />);
+    await user.click(await screen.findByRole("button", { name: /^Arroz/ }));
+    expect(await screen.findByText("Item não encontrado")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByText("Item não encontrado")).toBeNull();
   });
 
   it("lists the history of the units", async () => {
