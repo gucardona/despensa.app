@@ -1,6 +1,6 @@
 import { Navigate, Route, Routes } from "react-router";
 import { Dieta } from "../pages/Dieta";
-import { EmCasa } from "../pages/EmCasa";
+import { Pantry } from "../pages/Pantry";
 import { Lista } from "../pages/Lista";
 import { Login } from "../pages/Login";
 import { Settings } from "../pages/Settings";
@@ -12,7 +12,7 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route element={<Shell />}>
         <Route index element={<Lista />} />
-        <Route path="em-casa" element={<EmCasa />} />
+        <Route path="em-casa" element={<Pantry />} />
         <Route path="dieta" element={<Dieta />} />
         <Route path="ajustes/:section?" element={<Settings />} />
       </Route>

@@ -434,3 +434,13 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 /* ---------- item search ---------- */
 .search-row { grid-template-columns: 1fr auto; }
 .search-row[aria-selected="true"] { background: var(--paper); }
+
+/* ---------- Em casa ---------- */
+.pantry-row { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--line); }
+.pantry-row:first-child { border-top: 0; }
+.pantry-row .row { flex: 1; border-top: 0; grid-template-columns: 28px 1fr; }
+.pantry-text { display: grid; }
+.finish-btn { flex: none; min-width: 44px; min-height: 44px; color: var(--accent); }
+.stock-count { min-width: 2ch; font-size: 24px; font-weight: 700; }
+.field-row .icon-btn:first-of-type { margin-left: auto; }
+.history { margin: 0; padding-left: 18px; font-size: 14px; color: var(--muted); }
