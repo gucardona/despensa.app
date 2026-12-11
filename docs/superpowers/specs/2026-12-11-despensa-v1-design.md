@@ -1,7 +1,7 @@
 # despensa v1: pantry, consumption forecast and a self-filling shopping list
 
 Issue: https://github.com/gucardona/despensa.app/issues/1
-Status: draft, waiting for Gustavo's approval.
+Status: approved by Gustavo on 2026-12-11.
 
 ## Intent
 
@@ -209,9 +209,12 @@ No entries → no diet rate.
   when it was bought or when the one before it ran out, whichever is later. This handles "bought 2 packs on day 1,
   the second was only opened on day 10", and ignores gaps when the item was missing. **Every** finished unit sets
   this boundary for the next one, whatever its origin or end reason.
-- Take the **last 5** such units within the **last 180 days**. Measured rate = Σ content / (finished_on of the last −
-  start of the first), at least 1 day. Measuring over the whole window, not summing per-unit days, keeps two units
-  used at the same time (two shampoos in two bathrooms) and a double tap from inflating the rate.
+- `days = finished_on − start` (0 when it ran out the day it started).
+- Take the **last 5** such units within the **last 180 days**. Measured rate = Σ content / Σ days, with Σ days at
+  least 1. By the start rule the units' intervals never overlap, so Σ days is the time the item was in use: gaps
+  while it was missing do not count, and two units used at the same time (two shampoos in two bathrooms) add up to
+  the real span instead of each getting a full period. *(Corrected while planning: "last finish − first start"
+  would have counted the gaps.)*
 
 Fewer than **2** such units → no measured rate yet. Units that do not count: `initial` (already at home when the item
 was added, start unknown), `discarded` (thrown away, not used) and `adjusted` (finished by a stock correction, date
