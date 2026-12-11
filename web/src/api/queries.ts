@@ -1,5 +1,6 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
+import { browserStorage, lastUser, loadQuery, rememberUser, saveQuery } from "../lib/cache";
 import { fold } from "../lib/fold";
 import { useDebounced } from "../lib/useDebounced";
 import { api } from "./client";
@@ -16,28 +17,75 @@ import type { CatalogSearch, ItemDetailDTO, ItemDTO, ListDTO, Me, Member, MealsD
 //   ["casa", id, "items", "catalog", foldedQuery] catalog search; nested under items so an items invalidation refreshes it too
 const c = (id: number, ...rest: unknown[]) => ["casa", id, ...rest] as const;
 
-export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000 });
+// The queries a screen needs to open offline are kept per user in localStorage (lib/cache) and seed the query when it is
+// created: `me` from the last signed-in user, the casa's members, list, items and meals from the user in `me`.
 
-export const useMembers = (id: number) =>
-  useQuery({ queryKey: c(id, "members"), queryFn: () => api.get<Member[]>(`/casas/${id}/members`), staleTime: 60_000, enabled: id > 0 });
+/** Whether a query's answers are kept for offline use. Catalog searches and item details are not. */
+const persisted = (key: QueryKey) =>
+  key[0] === "me" || (key[0] === "casa" && (["members", "list", "meals"].includes(key[2] as string) || (key[2] === "items" && (key[3] === "active" || key[3] === "all"))));
+
+/** The cached answer of `key` for `userId`, read once, as initialData and initialDataUpdatedAt. */
+function seed<T>(userId: number, key: QueryKey) {
+  let read: { data: T; at: number } | null | undefined;
+  const get = () => {
+    if (read === undefined) read = userId > 0 ? loadQuery<T>(browserStorage(), userId, key) : null;
+    return read;
+  };
+  return { initialData: () => get()?.data, initialDataUpdatedAt: () => get()?.at };
+}
+
+/** The signed-in user's id as `me` says, or 0 before it is known. */
+function useUserId(): number {
+  return useQueryClient().getQueryData<Me>(["me"])?.user.id ?? 0;
+}
+
+/** Keeps every persisted answer of the user (fetched, or changed at once by a quick action) in localStorage, and remembers the user. */
+export function usePersistQueries(userId: number) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (userId <= 0) return;
+    const storage = browserStorage();
+    rememberUser(storage, userId);
+    const save = (q: { queryKey: QueryKey; state: { data: unknown; dataUpdatedAt: number } }) => {
+      if (persisted(q.queryKey) && q.state.data !== undefined) saveQuery(storage, userId, q.queryKey, q.state.data, q.state.dataUpdatedAt);
+    };
+    for (const q of qc.getQueryCache().findAll()) save(q); // what arrived before this effect ran (me itself)
+    return qc.getQueryCache().subscribe((e) => {
+      if (e.type === "updated" && e.action.type === "success") save(e.query);
+    });
+  }, [qc, userId]);
+}
+
+export const useMe = () =>
+  useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000, ...seed<Me>(lastUser(browserStorage()), ["me"]) });
+
+export const useMembers = (id: number) => {
+  const user = useUserId();
+  return useQuery({ queryKey: c(id, "members"), queryFn: () => api.get<Member[]>(`/casas/${id}/members`), staleTime: 60_000, enabled: id > 0, ...seed<Member[]>(user, c(id, "members")) });
+};
 
 /** The active items of the casa, or all of them (archived too) with `archived`. */
-export const useItems = (id: number, archived = false) =>
-  useQuery({
-    queryKey: c(id, "items", archived ? "all" : "active"),
+export const useItems = (id: number, archived = false) => {
+  const key = c(id, "items", archived ? "all" : "active");
+  return useQuery({
+    queryKey: key,
     queryFn: () => api.get<ItemDTO[]>(`/casas/${id}/items${archived ? "?archived=1" : ""}`),
     enabled: id > 0,
+    ...seed<ItemDTO[]>(useUserId(), key),
   });
+};
 
 /** One item with its unit history. */
 export const useItem = (id: number, itemId: number) =>
   useQuery({ queryKey: c(id, "items", "detail", itemId), queryFn: () => api.get<ItemDetailDTO>(`/casas/${id}/items/${itemId}`), enabled: id > 0 && itemId > 0 });
 
 /** The shopping list for the casa's period, with what was bought today. */
-export const useList = (id: number) => useQuery({ queryKey: c(id, "list"), queryFn: () => api.get<ListDTO>(`/casas/${id}/list`), enabled: id > 0 });
+export const useList = (id: number) =>
+  useQuery({ queryKey: c(id, "list"), queryFn: () => api.get<ListDTO>(`/casas/${id}/list`), enabled: id > 0, ...seed<ListDTO>(useUserId(), c(id, "list")) });
 
 /** The meals with their diet entries and the daily need per item. */
-export const useMeals = (id: number) => useQuery({ queryKey: c(id, "meals"), queryFn: () => api.get<MealsDTO>(`/casas/${id}/meals`), enabled: id > 0 });
+export const useMeals = (id: number) =>
+  useQuery({ queryKey: c(id, "meals"), queryFn: () => api.get<MealsDTO>(`/casas/${id}/meals`), enabled: id > 0, ...seed<MealsDTO>(useUserId(), c(id, "meals")) });
 
 /** The casa's forecast settings (shopping period and default source). */
 export const useSettings = (id: number) =>

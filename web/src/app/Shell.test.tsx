@@ -6,7 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useToast } from "../ui/Toast";
 import { useApp } from "./context";
 import { Shell } from "./Shell";
-import { ana, members, mockFetch, casa } from "../test/fixtures";
+import { loadQuery, saveQuery } from "../lib/cache";
+import { Outbox } from "../lib/outbox";
+import { ana, members, mockFetch, casa, opsReply } from "../test/fixtures";
 
 class FakeEventSource {
   static all: FakeEventSource[] = [];
@@ -265,6 +267,7 @@ describe("Shell: Comprei", () => {
     await screen.findByText("casa Casa");
     expect(screen.getAllByRole("button", { name: "Comprei" }).length).toBeGreaterThan(0);
     unmount();
+    localStorage.clear(); // no cached editor role from the first render
     serve({ user: ana, casas: [{ ...casa, role: "reader" }] });
     renderShell();
     await screen.findByText("casa Casa");
@@ -297,6 +300,7 @@ describe("Shell: the Comprei sheet", () => {
     await user.keyboard("n");
     expect(await screen.findByRole("combobox", { name: "Buscar item" })).toBeTruthy();
     unmount();
+    localStorage.clear(); // no cached editor role from the first render
     serve({ user: ana, casas: [{ ...casa, role: "reader" }] });
     const second = renderShell();
     await screen.findByText("casa Casa");
@@ -315,3 +319,44 @@ describe("Shell: toasts", () => {
     expect(region.textContent).toContain("Lançamento salvo");
   });
 });
+
+describe("Shell: offline", () => {
+  it("opens from the cache of the last user when the network fails", async () => {
+    saveQuery(localStorage, ana.id, ["me"], { user: ana, casas: [casa] }, 1000);
+    saveQuery(localStorage, ana.id, ["casa", casa.id, "members"], members, 1000);
+    localStorage.setItem("despensa:user", String(ana.id));
+    mockFetch(() => { throw new TypeError("Failed to fetch"); });
+    renderShell();
+    expect(await screen.findByText("casa Casa")).toBeTruthy();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText("casa Casa")).toBeTruthy(); // still there after the refetches failed
+  });
+
+  it("sends the outbox when the app starts and when the browser is back online", async () => {
+    new Outbox(localStorage, ana.id).enqueue({ opId: "op-00000001", casaId: casa.id, kind: "finish", itemId: 1, occurredOn: "2026-12-11", label: "Arroz" });
+    let online = false;
+    const fetch = mockFetch((url, init) => {
+      if (url.endsWith("/ops")) {
+        if (!online) throw new TypeError("Failed to fetch");
+        return opsReply(init);
+      }
+      if (url === "/api/me") return { body: { user: ana, casas: [casa] } };
+      return { body: url.endsWith("/members") ? members : {} };
+    });
+    renderShell();
+    await waitFor(() => expect(urls(fetch)).toContain("/api/casas/1/ops"));
+    expect(new Outbox(localStorage, ana.id).pending()).toHaveLength(1);
+    online = true;
+    act(() => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(new Outbox(localStorage, ana.id).pending()).toEqual([]));
+  });
+
+  it("keeps the answers of the signed-in user for next time", async () => {
+    serve();
+    renderShell();
+    await screen.findByText("casa Casa");
+    await waitFor(() => expect(loadQuery(localStorage, ana.id, ["casa", casa.id, "members"])?.data).toEqual(members));
+    expect(localStorage.getItem("despensa:user")).toBe(String(ana.id));
+  });
+});
+

@@ -22,25 +22,10 @@ export function Lista() {
   const ops = usePurchase();
   const [buying, setBuying] = useState<{ entry: ListEntryDTO } | null>(null);
   const [showBought, setShowBought] = useState(false);
-  const [working, setWorking] = useState<Set<string>>(new Set());
-  const [error, setError] = useState("");
 
-  /** Runs one write of a row at a time and tells a failure above the list. */
-  async function run(key: string, write: () => Promise<string | null>) {
-    if (working.has(key)) return;
-    setWorking((w) => new Set(w).add(key));
-    setError("");
-    const failure = await write();
-    if (failure) setError(failure);
-    setWorking((w) => {
-      const next = new Set(w);
-      next.delete(key);
-      return next;
-    });
-  }
-
+  /** Records the suggested quantity; the row leaves the list at once (the outbox sends it when there is signal). */
   const tick = (e: ListEntryDTO) =>
-    run(`i${e.itemId}`, () => ops.buy({ ...e, id: e.itemId }, e.weighed ? { quantity: 1, content: e.quantity } : { quantity: Math.min(e.quantity, MAX_QUANTITY) }));
+    ops.buy({ ...e, id: e.itemId }, e.weighed ? { quantity: 1, content: e.quantity } : { quantity: Math.min(e.quantity, MAX_QUANTITY) });
 
   const groups = data?.groups ?? [];
   const count = groups.reduce((n, g) => n + g.entries.length, 0);
@@ -52,8 +37,7 @@ export function Lista() {
       <h1 className="page-title">Lista</h1>
       {data && <p className="meta">{`Para ${data.periodDays} ${data.periodDays === 1 ? "dia" : "dias"} · ${count} ${count === 1 ? "item" : "itens"}`}</p>}
       {isPending && <p className="meta" role="status">Carregando…</p>}
-      {isError && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
-      {error && <p className="error" role="alert">{error}</p>}
+      {isError && !data && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
       {data && count === 0 && (
         <div className="empty">
           <p>{data.periodDays === 1 ? "Nada para comprar no próximo dia." : `Nada para comprar nos próximos ${data.periodDays} dias.`}</p>
@@ -74,7 +58,7 @@ export function Lista() {
                   <div className="row"><EntryText entry={e} /></div>
                 )}
                 {canEdit && (
-                  <button type="button" className="chip finish-btn" aria-label={`Marcar ${e.name} como comprado`} disabled={working.has(`i${e.itemId}`)} onClick={() => void tick(e)}>
+                  <button type="button" className="chip finish-btn" aria-label={`Marcar ${e.name} como comprado`} onClick={() => tick(e)}>
                     <span aria-hidden="true">○</span>
                   </button>
                 )}
@@ -97,7 +81,7 @@ export function Lista() {
                     </span>
                   </div>
                   {canEdit && (
-                    <button type="button" className="chip finish-btn" aria-label={`Desfazer ${b.name}`} disabled={working.has(b.opId)} onClick={() => void run(b.opId, () => ops.undo(b.opId))}>
+                    <button type="button" className="chip finish-btn" aria-label={`Desfazer ${b.name}`} onClick={() => ops.undo(b.opId, b.name)}>
                       Desfazer
                     </button>
                   )}

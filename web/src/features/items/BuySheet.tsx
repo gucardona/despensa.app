@@ -73,8 +73,7 @@ export function BuySheet({ prefill, onClose }: { prefill?: { item: Buyable; quan
         toast(`${made.name} · adicionado`);
         return onClose();
       }
-      const failure = await ops.buy(made, purchase);
-      if (failure) return setError(failure);
+      ops.buy(made, purchase);
       onClose();
     } catch (e) {
       setError(errorMessage(e));

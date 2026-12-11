@@ -45,6 +45,17 @@ describe("Login", () => {
     expect(bodyTo(fetch, "/api/auth/login")).toEqual({ email: "ana@example.com", password: "senha-segura" });
   });
 
+  it("a new sign in does not open with the previous user's cached data", async () => {
+    localStorage.setItem("despensa:user", "7");
+    serve("code");
+    const user = renderLogin();
+    await user.type(screen.getByLabelText("E-mail"), "bia@example.com");
+    await user.type(screen.getByLabelText("Senha"), "senha-segura");
+    await user.click(screen.getByRole("button", { name: "Entrar" }));
+    expect(await screen.findByText("Visão geral")).toBeTruthy();
+    expect(localStorage.getItem("despensa:user")).toBeNull();
+  });
+
   it("shows the message when the password is wrong", async () => {
     serve("code", { status: 401, body: { error: { code: "unauthenticated", message: "E-mail ou senha incorretos" } } });
     const user = renderLogin();

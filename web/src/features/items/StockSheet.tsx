@@ -10,18 +10,14 @@ export function StockSheet({ item, onBack, onDone }: { item: ItemDTO; onBack: ()
   const ops = useItemOps();
   const [units, setUnits] = useState(item.unitsAtHome);
   const [reason, setReason] = useState<"used" | "discarded">("used");
-  const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   const lowering = units < item.unitsAtHome;
   const noun = item.weighed ? "Lotes em casa" : "Unidades em casa";
   const one = item.weighed ? "Um lote" : "Uma unidade";
 
-  async function save() {
-    setBusy(true);
-    const ok = await ops.setStock(item, units, lowering ? reason : undefined);
-    setBusy(false);
-    if (ok) onDone();
+  function save() {
+    if (ops.setStock(item, units, lowering ? reason : undefined)) onDone();
   }
 
   return (
@@ -49,7 +45,7 @@ export function StockSheet({ item, onBack, onDone }: { item: ItemDTO; onBack: ()
         </>
       )}
       <div className="actions">
-        <button type="button" className="btn full" disabled={busy || units === item.unitsAtHome} onClick={() => void save()}>Salvar estoque</button>
+        <button type="button" className="btn full" disabled={units === item.unitsAtHome} onClick={save}>Salvar estoque</button>
       </div>
     </div>
   );

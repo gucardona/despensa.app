@@ -1,9 +1,8 @@
 import { api } from "../../api/client";
 import { useRefresh } from "../../api/queries";
-import type { CatalogEntry, ItemDTO, OpResult } from "../../api/types";
+import type { CatalogEntry, ItemDTO } from "../../api/types";
 import { useApp } from "../../app/context";
-import { errorMessage } from "../../hooks/useAction";
-import { today } from "../../lib/dates";
+import { useQuickAction } from "../../hooks/useQuickAction";
 import { formatAmount, formatUnits } from "../../lib/measure";
 import { useToast } from "../../ui/Toast";
 
@@ -23,25 +22,18 @@ export function quantityText(item: Pick<Buyable, "measure" | "unitName" | "weigh
 }
 
 /**
- * The shopping ops: create an item from a pick, buy it, undo a purchase. Each resolves to an error text (shown by the caller
- * where the person is looking) or null when it worked. Until the outbox of Task 13 they post straight with a fresh opId.
+ * The shopping ops: create an item from a pick, buy it, undo a purchase. Buying and undoing go through the outbox and work
+ * without signal; creating an item needs the server and throws when it cannot reach it (the caller shows the error).
  */
 export function usePurchase() {
   const { casa } = useApp();
   const refresh = useRefresh();
+  const quick = useQuickAction();
   const toast = useToast();
   const base = `/casas/${casa.id}`;
 
   /** Takes a purchase back. */
-  async function undo(opId: string): Promise<string | null> {
-    try {
-      await api.post(`${base}/ops/${opId}/undo`);
-      refresh(casa.id);
-      return null;
-    } catch (e) {
-      return errorMessage(e);
-    }
-  }
+  const undo = (opId: string, label = "") => void quick({ casaId: casa.id, kind: "undo", targetOpId: opId, label });
 
   return {
     undo,
@@ -56,20 +48,11 @@ export function usePurchase() {
     },
 
     /** Records a purchase of today; the toast offers "Desfazer". */
-    async buy(item: Buyable, { quantity, content }: Purchase): Promise<string | null> {
-      const opId = crypto.randomUUID();
-      try {
-        const res = await api.post<OpResult>(`${base}/items/${item.id}/purchase`, { opId, occurredOn: today(), quantity: item.weighed ? 1 : quantity, ...(content !== undefined && { content }) });
-        refresh(casa.id);
-        if (res.status !== "applied") return res.message || "Não foi possível registrar.";
-        const lot = item.weighed ? (content ?? quantity) : quantity; // a weighed lot is its weight
-        toast(`${item.name} · ${quantityText(item, lot)} na compra de hoje`, {
-          action: { label: "Desfazer", run: () => void undo(opId).then((e) => e && toast(e)) },
-        });
-        return null;
-      } catch (e) {
-        return errorMessage(e);
-      }
+    buy(item: Buyable, { quantity, content }: Purchase): void {
+      const opId = quick({ casaId: casa.id, kind: "purchase", itemId: item.id, quantity: item.weighed ? 1 : quantity, label: item.name, ...(content !== undefined && { content }) });
+      if (!opId) return;
+      const lot = item.weighed ? (content ?? quantity) : quantity; // a weighed lot is its weight
+      toast(`${item.name} · ${quantityText(item, lot)} na compra de hoje`, { action: { label: "Desfazer", run: () => undo(opId, item.name) } });
     },
   };
 }

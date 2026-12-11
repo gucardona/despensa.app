@@ -33,7 +33,7 @@ export function Pantry() {
       <PageBar />
       <h1 className="page-title">Em casa</h1>
       {isPending && <p className="meta" role="status">Carregando…</p>}
-      {isError && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
+      {isError && !data && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
       {data && shown.length === 0 && (
         <div className="empty">
           <p>O que vocês têm em casa e quanto dura.</p>

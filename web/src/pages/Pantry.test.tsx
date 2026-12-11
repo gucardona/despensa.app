@@ -2,7 +2,8 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ItemDetailDTO, ItemDTO } from "../api/types";
-import { appCtx, bodyOf, mockFetch, renderApp } from "../test/fixtures";
+import { appCtx, bodyOf, mockFetch, opsReply, renderApp, sentOps } from "../test/fixtures";
+import { Outbox } from "../lib/outbox";
 import { Pantry } from "./Pantry";
 
 const forecast = { dietRate: null, measuredRate: null, measures: 0, used: "" as const, daysLeft: null, toBuy: 0, disagree: false };
@@ -15,9 +16,10 @@ const feijao = item({ id: 2, name: "Feijão", unitsAtHome: 0, contentAtHome: 0, 
 const detail = (it: ItemDTO, history: ItemDetailDTO["history"] = []): ItemDetailDTO => ({ ...it, history });
 
 /** Routes the API: items for the list, one detail per id, and a recorder for the writes. */
-function api(items: ItemDTO[], details: Record<number, ItemDetailDTO> = {}, op: unknown = { status: "applied" }) {
+function api(items: ItemDTO[], details: Record<number, ItemDetailDTO> = {}, op: { status: string; message?: string } = { status: "applied" }) {
   return mockFetch((url, init) => {
-    if (init.method && init.method !== "GET") return url.includes("/items/") && init.method === "DELETE" ? { status: 204 } : { body: op };
+    if (init.method === "POST" && url.endsWith("/ops")) return opsReply(init, () => op);
+    if (init.method && init.method !== "GET") return url.includes("/items/") && init.method === "DELETE" ? { status: 204 } : { body: {} };
     const one = /\/items\/(\d+)$/.exec(url);
     if (one) return { body: details[Number(one[1])] ?? detail(items.find((i) => i.id === Number(one[1]))!) };
     return { body: items };
@@ -48,18 +50,18 @@ describe("Em casa", () => {
     const user = userEvent.setup();
     const { toast } = renderApp(<Pantry />);
     await user.click(await screen.findByRole("button", { name: "Acabou um: Arroz" }));
-    await waitFor(() => expect(writes(f)).toHaveLength(1));
-    const [url, init] = writes(f)[0];
-    expect(url).toBe("/api/casas/1/items/1/finish");
-    expect(init!.method).toBe("POST");
-    const body = bodyOf(f, f.mock.calls.indexOf(writes(f)[0]));
+    await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+    const [{ url, op: body }] = sentOps(f);
+    expect(url).toBe("/api/casas/1/ops");
+    expect(body).toMatchObject({ kind: "finish", itemId: 1 });
     expect(body.opId).toMatch(/^[0-9a-f-]{36}$/);
     expect(body.occurredOn).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("Arroz · 1 pacote a menos", expect.objectContaining({ action: expect.objectContaining({ label: "Desfazer" }) })));
+    expect(toast).toHaveBeenCalledWith("Arroz · 1 pacote a menos", expect.objectContaining({ action: expect.objectContaining({ label: "Desfazer" }) }));
+    await waitFor(() => expect(writes(f)).toHaveLength(1)); // sent and answered
 
     toast.mock.calls[0][1].action.run();
-    await waitFor(() => expect(writes(f)).toHaveLength(2));
-    expect(writes(f)[1][0]).toBe(`/api/casas/1/ops/${body.opId}/undo`);
+    await waitFor(() => expect(sentOps(f)).toHaveLength(2));
+    expect(sentOps(f)[1].op).toMatchObject({ kind: "undo", targetOpId: body.opId });
   });
 
   it("reads a count item with unit un as 'un', never 'unes'", async () => {
@@ -74,12 +76,27 @@ describe("Em casa", () => {
     expect(await screen.findByRole("button", { name: "Acabou: Carne moída" })).toBeTruthy();
   });
 
-  it("tells the refusal of an op instead of offering undo", async () => {
-    api([arroz], {}, { status: "skipped", message: "Já acabou." });
+  it("tells an op the server skipped in one toast", async () => {
+    api([arroz], {}, { status: "skipped", message: "Arroz já tinha acabado" });
     const user = userEvent.setup();
     const { toast } = renderApp(<Pantry />);
     await user.click(await screen.findByRole("button", { name: "Acabou um: Arroz" }));
-    await waitFor(() => expect(toast).toHaveBeenCalledWith("Já acabou."));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith("1 alteração não se aplicou: Arroz já tinha acabado"));
+  });
+
+  it("Acabou um without signal lowers the stock at once", async () => {
+    let offline = false;
+    mockFetch((url) => {
+      if (offline) throw new TypeError("Failed to fetch");
+      return { body: url.endsWith("/items?archived=1") ? [arroz] : {} };
+    });
+    const user = userEvent.setup();
+    renderApp(<Pantry />);
+    const btn = await screen.findByRole("button", { name: "Acabou um: Arroz" });
+    offline = true;
+    await user.click(btn);
+    expect(await screen.findByText("1 pacote · 5 kg")).toBeTruthy();
+    expect(new Outbox(localStorage, 1).pending()).toMatchObject([{ kind: "finish", itemId: 1 }]);
   });
 
   it("has no Acabou um button without stock", async () => {
@@ -168,9 +185,9 @@ describe("item detail", () => {
   it("finishes a unit as of yesterday", async () => {
     const { f, user } = await open();
     await user.click(await screen.findByRole("button", { name: "Acabou ontem" }));
-    await waitFor(() => expect(writes(f)).toHaveLength(1));
-    expect(writes(f)[0][0]).toBe("/api/casas/1/items/1/finish");
-    const body = bodyOf(f, f.mock.calls.indexOf(writes(f)[0]));
+    await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+    const body = sentOps(f)[0].op;
+    expect(body.kind).toBe("finish");
     const y = new Date();
     y.setDate(y.getDate() - 1);
     expect(body.occurredOn).toBe(`${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, "0")}-${String(y.getDate()).padStart(2, "0")}`);
@@ -179,9 +196,8 @@ describe("item detail", () => {
   it("adds the item to the list", async () => {
     const { f, user } = await open();
     await user.click(await screen.findByRole("button", { name: "Adicionar à lista" }));
-    await waitFor(() => expect(writes(f)).toHaveLength(1));
-    expect(writes(f)[0][0]).toBe("/api/casas/1/list");
-    expect(bodyOf(f, f.mock.calls.indexOf(writes(f)[0]))).toMatchObject({ itemId: 1, quantity: 1 });
+    await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+    expect(sentOps(f)[0].op).toMatchObject({ kind: "list", itemId: 1, quantity: 1 });
   });
 
   it("lowers the stock, asking whether it was used or thrown away", async () => {
@@ -191,10 +207,8 @@ describe("item detail", () => {
     await user.click(screen.getByRole("button", { name: "Uma unidade a menos" }));
     await user.click(screen.getByRole("button", { name: "Jogamos fora" }));
     await user.click(screen.getByRole("button", { name: "Salvar estoque" }));
-    await waitFor(() => expect(writes(f)).toHaveLength(1));
-    expect(writes(f)[0][0]).toBe("/api/casas/1/items/1/stock");
-    expect(writes(f)[0][1]!.method).toBe("PUT");
-    expect(bodyOf(f, f.mock.calls.indexOf(writes(f)[0]))).toMatchObject({ units: 1, reason: "discarded" });
+    await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+    expect(sentOps(f)[0].op).toMatchObject({ kind: "stock", itemId: 1, units: 1, reason: "discarded" });
   });
 
   it("raises the stock without a reason", async () => {
@@ -203,8 +217,8 @@ describe("item detail", () => {
     await user.click(screen.getByRole("button", { name: "Uma unidade a mais" }));
     expect(screen.queryByRole("group", { name: "Motivo" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Salvar estoque" }));
-    await waitFor(() => expect(writes(f)).toHaveLength(1));
-    const body = bodyOf(f, f.mock.calls.indexOf(writes(f)[0]));
+    await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+    const body = sentOps(f)[0].op;
     expect(body.units).toBe(3);
     expect(body).not.toHaveProperty("reason");
   });

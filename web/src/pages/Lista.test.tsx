@@ -2,7 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { BoughtDTO, ListDTO, ListEntryDTO } from "../api/types";
-import { appCtx, bodyOf, mockFetch, renderApp } from "../test/fixtures";
+import { Outbox } from "../lib/outbox";
+import { appCtx, mockFetch, opsReply, renderApp, sentOps } from "../test/fixtures";
 import { Lista } from "./Lista";
 
 const entry = (over: Partial<ListEntryDTO> = {}): ListEntryDTO => ({
@@ -13,15 +14,15 @@ const list = (over: Partial<ListDTO> = {}): ListDTO => ({
 });
 const bought = (over: Partial<BoughtDTO> = {}): BoughtDTO => ({ opId: "op-1", itemId: 1, name: "Arroz", quantity: 1, content: 5000, unitName: "pacote", measure: "mass", ...over });
 
-/** Serves the list and answers every write with `op`. */
-function serve(data: ListDTO, op: unknown = { status: "applied" }, fail = false) {
+/** Serves the list and answers every op with `op` (or, with `fail`, the whole batch with a 500). */
+function serve(data: ListDTO, op: { status: string; message?: string } = { status: "applied" }, fail = false) {
   return mockFetch((url, init) => {
-    if (init.method === "POST") return fail ? { status: 500, body: { error: { code: "x", message: "falhou" } } } : { body: op };
+    if (init.method === "POST") return fail ? { status: 500, body: { error: { code: "x", message: "falhou" } } } : opsReply(init, () => op);
     if (url.endsWith("/list")) return { body: data };
     return { body: { items: [], catalog: [] } };
   });
 }
-const writes = (f: ReturnType<typeof mockFetch>) => f.mock.calls.map((c, i) => ({ url: c[0] as string, i })).filter((_, i) => f.mock.calls[i][1]?.method === "POST");
+const queued = () => new Outbox(localStorage, 1).pending();
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -52,15 +53,16 @@ test("tick records the suggested quantity", async () => {
   const user = userEvent.setup();
   const { toast } = renderApp(<Lista />);
   await user.click(await screen.findByRole("button", { name: "Marcar Arroz como comprado" }));
-  await waitFor(() => expect(writes(f)).toHaveLength(1));
-  const [w] = writes(f);
-  expect(w.url).toBe("/api/casas/1/items/1/purchase");
-  expect(bodyOf(f, w.i)).toMatchObject({ quantity: 3 });
-  expect(bodyOf(f, w.i).opId).toMatch(/^[0-9a-f-]{36}$/);
-  await waitFor(() => expect(toast).toHaveBeenCalledWith("Arroz · 3 pacotes na compra de hoje", expect.objectContaining({ action: expect.objectContaining({ label: "Desfazer" }) })));
+  await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+  const [w] = sentOps(f);
+  expect(w.url).toBe("/api/casas/1/ops");
+  expect(w.op).toMatchObject({ kind: "purchase", itemId: 1, quantity: 3 });
+  expect(w.op.opId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(toast).toHaveBeenCalledWith("Arroz · 3 pacotes na compra de hoje", expect.objectContaining({ action: expect.objectContaining({ label: "Desfazer" }) }));
+  await waitFor(() => expect(queued()).toEqual([]));
   toast.mock.calls[0][1].action.run();
-  await waitFor(() => expect(writes(f)).toHaveLength(2));
-  expect(writes(f)[1].url).toBe(`/api/casas/1/ops/${bodyOf(f, w.i).opId}/undo`);
+  await waitFor(() => expect(sentOps(f)).toHaveLength(2));
+  expect(sentOps(f)[1].op).toMatchObject({ kind: "undo", targetOpId: w.op.opId });
 });
 
 test("ticking a weighed item posts one lot with the quantity as its content", async () => {
@@ -68,25 +70,29 @@ test("ticking a weighed item posts one lot with the quantity as its content", as
   const user = userEvent.setup();
   const { toast } = renderApp(<Lista />);
   await user.click(await screen.findByRole("button", { name: "Marcar Carne moída como comprado" }));
-  await waitFor(() => expect(writes(f)).toHaveLength(1));
-  expect(bodyOf(f, writes(f)[0].i)).toMatchObject({ quantity: 1, content: 1500 });
-  await waitFor(() => expect(toast).toHaveBeenCalledWith("Carne moída · 1,5 kg na compra de hoje", expect.anything()));
+  await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+  expect(sentOps(f)[0].op).toMatchObject({ quantity: 1, content: 1500 });
+  expect(toast).toHaveBeenCalledWith("Carne moída · 1,5 kg na compra de hoje", expect.anything());
 });
 
-test("a refused tick shows the reason in an alert", async () => {
+test("a tick the server refuses is told in one toast", async () => {
   serve(list(), { status: "rejected", message: "Item arquivado." });
   const user = userEvent.setup();
-  renderApp(<Lista />);
+  const { toast } = renderApp(<Lista />);
   await user.click(await screen.findByRole("button", { name: "Marcar Arroz como comprado" }));
-  expect((await screen.findByRole("alert")).textContent).toBe("Item arquivado.");
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("1 alteração não se aplicou: Item arquivado"));
 });
 
-test("a failed tick shows the error in an alert", async () => {
-  serve(list(), {}, true);
+test("a tick that cannot be sent waits in the outbox and leaves the list at once", async () => {
+  serve(list(), undefined, true);
   const user = userEvent.setup();
-  renderApp(<Lista />);
+  const { toast } = renderApp(<Lista />);
   await user.click(await screen.findByRole("button", { name: "Marcar Arroz como comprado" }));
-  expect(await screen.findByRole("alert")).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Marcar Arroz como comprado" })).toBeNull());
+  expect(screen.getByRole("button", { name: "Comprados hoje (1)" })).toBeTruthy();
+  expect(queued()).toMatchObject([{ kind: "purchase", itemId: 1 }]);
+  expect(toast).toHaveBeenCalledWith("Arroz · 1 pacote na compra de hoje", expect.anything());
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 test("bought today lists ticked items with undo", async () => {
@@ -100,17 +106,17 @@ test("bought today lists ticked items with undo", async () => {
   expect(screen.getByText("Arroz")).toBeTruthy();
   expect(screen.getByText("1 pacote")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Desfazer Arroz" }));
-  await waitFor(() => expect(writes(f)).toHaveLength(1));
-  expect(writes(f)[0].url).toBe("/api/casas/1/ops/op-1/undo");
+  await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+  expect(sentOps(f)[0]).toMatchObject({ url: "/api/casas/1/ops", op: { kind: "undo", targetOpId: "op-1" } });
 });
 
-test("a failed undo shows the error in an alert", async () => {
-  serve(list({ groups: [], boughtToday: [bought()] }), {}, true);
+test("an undo the server refuses is told in one toast", async () => {
+  serve(list({ groups: [], boughtToday: [bought()] }), { status: "rejected", message: "Uma dessas unidades já acabou." });
   const user = userEvent.setup();
-  renderApp(<Lista />);
+  const { toast } = renderApp(<Lista />);
   await user.click(await screen.findByRole("button", { name: "Comprados hoje (1)" }));
   await user.click(screen.getByRole("button", { name: "Desfazer Arroz" }));
-  expect(await screen.findByRole("alert")).toBeTruthy();
+  await waitFor(() => expect(toast).toHaveBeenCalledWith("1 alteração não se aplicou: Uma dessas unidades já acabou"));
 });
 
 test("empty list message names the period and offers to add", async () => {
@@ -143,8 +149,8 @@ test("the row body opens the buy sheet prefilled", async () => {
   const sheet = await screen.findByRole("dialog", { name: "Comprei", hidden: true });
   expect(within(sheet).getByRole("status", { name: "Quantidade", hidden: true }).textContent).toBe("2");
   await user.click(within(sheet).getByRole("button", { name: "Comprei", hidden: true }));
-  await waitFor(() => expect(writes(f)).toHaveLength(1));
-  expect(bodyOf(f, writes(f)[0].i)).toMatchObject({ quantity: 2 });
+  await waitFor(() => expect(sentOps(f)).toHaveLength(1));
+  expect(sentOps(f)[0].op).toMatchObject({ kind: "purchase", quantity: 2 });
 });
 
 test("a reader sees the list but cannot tick, open rows or add", async () => {

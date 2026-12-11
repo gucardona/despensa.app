@@ -12,6 +12,7 @@ button { cursor: pointer; }
 .sidebar { display: none; }
 .main { padding: calc(20px + env(safe-area-inset-top)) 16px calc(112px + env(safe-area-inset-bottom)); max-width: 980px; margin: 0 auto; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+.sync-line { margin: -14px 0 14px; color: var(--muted); font-size: 13px; }
 .casa { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 15px; }
 .casa-btn { display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; max-width: 40vw; }
 .casa-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -151,6 +152,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
   .profile:hover { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .profile small { display: block; color: var(--muted); font-size: 12px; }
   .bar { display: none; }
+  .sync-line { margin: 0 0 8px; }
   .main { padding: 36px 40px 64px; width: 100%; }
   .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 56px; align-items: start; }
   dialog.sheet { inset: 0 0 0 auto; width: 440px; height: 100vh; height: 100dvh; max-height: none; border-radius: 0; padding: 28px; }

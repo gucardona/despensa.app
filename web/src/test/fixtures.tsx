@@ -22,9 +22,8 @@ export function appCtx(over: Partial<AppCtx> = {}): AppCtx {
   };
 }
 
-/** Renders inside the app context, React Query and an in-memory router; `toast` is a spy that receives every toast. */
-export function renderApp(ui: ReactElement, ctx: AppCtx = appCtx(), route = "/") {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+/** Renders inside the app context, React Query and an in-memory router; `toast` is a spy that receives every toast, `qc` the query client (pass one to seed data before the first render). */
+export function renderApp(ui: ReactElement, ctx: AppCtx = appCtx(), route = "/", qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const toast = vi.fn();
   const r = render(
     <QueryClientProvider client={qc}>
@@ -35,7 +34,7 @@ export function renderApp(ui: ReactElement, ctx: AppCtx = appCtx(), route = "/")
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { ...r, toast };
+  return { ...r, toast, qc };
 }
 
 type Reply = { status?: number; body?: unknown };
@@ -53,3 +52,18 @@ export function mockFetch(reply: Reply | ((url: string, init: RequestInit) => Re
 
 /** JSON body of the n-th call to fetch. */
 export const bodyOf = (fn: ReturnType<typeof mockFetch>, call = 0) => JSON.parse(fn.mock.calls[call][1]!.body as string);
+
+type SentOp = { opId: string; kind: string; [k: string]: unknown };
+
+/** The reply to a POST /ops: one result per op in the request, each from `status` (applied by default). */
+export function opsReply(init: RequestInit, status: (op: SentOp) => { status: string; message?: string } = () => ({ status: "applied" })): Reply {
+  const ops: SentOp[] = JSON.parse(init.body as string).ops;
+  return { body: { results: ops.map((o) => ({ opId: o.opId, ...status(o) })) } };
+}
+
+/** Every op sent through POST /ops, in order, with the URL it went to. */
+export function sentOps(fn: ReturnType<typeof mockFetch>): { url: string; op: SentOp }[] {
+  return fn.mock.calls
+    .filter(([url, init]) => init?.method === "POST" && (url as string).endsWith("/ops"))
+    .flatMap(([url, init]) => (JSON.parse(init!.body as string).ops as SentOp[]).map((op) => ({ url: url as string, op })));
+}

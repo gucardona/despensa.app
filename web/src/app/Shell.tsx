@@ -2,9 +2,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useNavigate } from "react-router";
 import { ApiError, api, isUnauthenticated } from "../api/client";
-import { useEvents, useMe, useMembers } from "../api/queries";
-import type { Casa } from "../api/types";
+import { useEvents, useMe, useMembers, usePersistQueries } from "../api/queries";
+import type { Casa, Me } from "../api/types";
 import { BuySheet } from "../features/items/BuySheet";
+import { useOutboxSync } from "../hooks/useQuickAction";
+import { browserStorage, forgetUser } from "../lib/cache";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
 import { Sheet } from "../ui/Sheet";
 import { Sidebar } from "./Sidebar";
@@ -38,6 +40,7 @@ export function Shell() {
 
   const members = useMembers(casaId);
   useEvents(!!me.data);
+  usePersistQueries(me.data?.user.id ?? 0);
 
   const canEdit = casa?.role !== "reader";
   const [adding, setAdding] = useState(false);
@@ -73,7 +76,7 @@ export function Shell() {
   }, [me.data, casa, casas, members.data, canEdit]);
 
   if (isUnauthenticated(me.error)) return <Navigate to="/login" replace />;
-  if (me.error) return <Failed onRetry={() => me.refetch()} />;
+  if (me.error && !me.data) return <Failed onRetry={() => me.refetch()} />;
   if (me.data && casas.length === 0) {
     const create = async () => {
       const c = await api.post<Casa>("/casas", { name: "Pessoal" });
@@ -83,7 +86,7 @@ export function Shell() {
     };
     return <Failed message="Você não participa de nenhuma casa." onCreate={create} />;
   }
-  if (members.error) {
+  if (members.error && !members.data) {
     return <Failed onRetry={() => { void members.refetch(); }} />;
   }
   if (!ctx) return <div className="main"><div className="skeleton" /><div className="skeleton" style={{ width: "40%" }} /></div>;
@@ -91,6 +94,7 @@ export function Shell() {
   return (
     <ToastProvider>
       <Ctx.Provider value={ctx}>
+        <OutboxSync />
         <div className="app">
           <Sidebar onAdd={ctx.openAdd} />
           <main className="main"><ErrorBoundary><Outlet /></ErrorBoundary></main>
@@ -104,6 +108,12 @@ export function Shell() {
   );
 }
 
+/** Sends the outbox on start, when back online and every 30 s while it waits (inside the toasts, to report what did not apply). */
+function OutboxSync() {
+  useOutboxSync();
+  return null;
+}
+
 /** A screen the app cannot show: says why and always offers a way out (sign out), plus retry or creating a casa when they apply. */
 function Failed({ message, onRetry, onCreate }: { message?: string; onRetry?: () => void; onCreate?: () => Promise<void> }) {
   const qc = useQueryClient();
@@ -112,6 +122,8 @@ function Failed({ message, onRetry, onCreate }: { message?: string; onRetry?: ()
   const [error, setError] = useState("");
   async function signOut() {
     await api.post("/auth/logout").catch(() => undefined);
+    const me = qc.getQueryData<Me>(["me"]);
+    if (me) forgetUser(browserStorage(), me.user.id);
     qc.clear();
     navigate("/login", { replace: true });
   }

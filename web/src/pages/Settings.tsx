@@ -9,6 +9,7 @@ import { Segmented } from "../ui/Segmented";
 import { useApp } from "../app/context";
 import { useAction } from "../hooks/useAction";
 import { setTheme, storedTheme, type Theme } from "../lib/theme";
+import { browserStorage, forgetUser } from "../lib/cache";
 import { MembersSection } from "./settings/MembersSection";
 import { CasaSection } from "./settings/CasaSection";
 
@@ -126,8 +127,10 @@ function Appearance() {
 function SignOut() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { user } = useApp();
   async function logout() {
     await api.post("/auth/logout").catch(() => undefined);
+    forgetUser(browserStorage(), user.id);
     qc.clear();
     navigate("/login", { replace: true });
   }
