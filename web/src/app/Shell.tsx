@@ -1,10 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Navigate, Outlet, useNavigate } from "react-router";
 import { ApiError, api, isUnauthenticated } from "../api/client";
 import { useEvents, useMe, useMembers } from "../api/queries";
 import type { Casa } from "../api/types";
+import { BuySheet } from "../features/items/BuySheet";
 import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { Sheet } from "../ui/Sheet";
 import { Sidebar } from "./Sidebar";
 import { TabBar } from "./TabBar";
 import { ToastProvider } from "../ui/Toast";
@@ -38,6 +40,21 @@ export function Shell() {
   useEvents(!!me.data);
 
   const canEdit = casa?.role !== "reader";
+  const [adding, setAdding] = useState(false);
+
+  // "N" opens "Comprei" from anywhere, unless the person is typing or a sheet is already open
+  useEffect(() => {
+    if (!canEdit) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== "n" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+      const t = e.target instanceof HTMLElement ? e.target : null;
+      if (t?.closest("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      setAdding(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [canEdit]);
 
   const ctx = useMemo<AppCtx | null>(() => {
     if (!me.data || !casa || !members.data) return null;
@@ -51,7 +68,7 @@ export function Shell() {
       },
       members: members.data,
       canEdit,
-      openAdd: () => undefined, // "Comprei" is wired in the pantry change
+      openAdd: () => setAdding(true),
     };
   }, [me.data, casa, casas, members.data, canEdit]);
 
@@ -79,6 +96,9 @@ export function Shell() {
           <main className="main"><ErrorBoundary><Outlet /></ErrorBoundary></main>
         </div>
         <TabBar onAdd={ctx.openAdd} />
+        <Sheet open={adding && canEdit} onClose={() => setAdding(false)} label="Comprei">
+          <BuySheet onClose={() => setAdding(false)} />
+        </Sheet>
       </Ctx.Provider>
     </ToastProvider>
   );

@@ -272,6 +272,39 @@ describe("Shell: Comprei", () => {
   });
 });
 
+describe("Shell: the Comprei sheet", () => {
+  const sheet = () => screen.queryByRole("dialog", { name: "Comprei", hidden: true });
+
+  it("opens from the button and closes with its own button", async () => {
+    serve();
+    const { user } = renderShell();
+    await screen.findByText("casa Casa");
+    expect(sheet()).toBeNull();
+    await user.click(screen.getAllByRole("button", { name: "Comprei" })[0]);
+    expect(await screen.findByRole("combobox", { name: "Buscar item" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Fechar" }));
+    await waitFor(() => expect(sheet()).toBeNull());
+  });
+
+  it("opens with N, but not while typing in a field, and not for a reader", async () => {
+    serve();
+    const { user, unmount } = renderShell();
+    await screen.findByText("casa Casa");
+    await user.click(screen.getByRole("textbox", { name: "campo de texto" }));
+    await user.keyboard("n");
+    expect(sheet()).toBeNull();
+    await user.click(document.body);
+    await user.keyboard("n");
+    expect(await screen.findByRole("combobox", { name: "Buscar item" })).toBeTruthy();
+    unmount();
+    serve({ user: ana, casas: [{ ...casa, role: "reader" }] });
+    const second = renderShell();
+    await screen.findByText("casa Casa");
+    await second.user.keyboard("n");
+    expect(sheet()).toBeNull();
+  });
+});
+
 describe("Shell: toasts", () => {
   it("pages can show a toast, in a polite live region of the shell", async () => {
     serve();
