@@ -62,3 +62,14 @@ test("me opens from the last signed-in user's cache, and not after sign out", ()
   expect(b.result.current.data).toBeUndefined();
   expect(loadQuery(localStorage, 1, ["me"])).toBeNull();
 });
+
+test("me asks the server again even when the cached answer is fresh", async () => {
+  const fetched = me(1);
+  const spy = mockFetch({ body: { ...fetched, casas: [...fetched.casas, { id: 2, name: "Outra", role: "editor", ownerName: "Bia" }] } });
+  saveQuery(localStorage, 1, ["me"], me(1), Date.now());
+  localStorage.setItem("despensa:user", "1");
+  const { result } = renderHook(() => useMe(), { wrapper: client().wrapper });
+  expect(result.current.data?.casas).toHaveLength(1);
+  await waitFor(() => expect(result.current.data?.casas).toHaveLength(2));
+  expect(spy).toHaveBeenCalled();
+});

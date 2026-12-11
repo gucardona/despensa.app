@@ -56,8 +56,9 @@ export function usePersistQueries(userId: number) {
   }, [qc, userId]);
 }
 
+/** Who is signed in and in which casas. It opens from the cache, then always asks again: a casa added in the last minute must show. */
 export const useMe = () =>
-  useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000, ...seed<Me>(lastUser(browserStorage()), ["me"]) });
+  useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000, refetchOnMount: "always", ...seed<Me>(lastUser(browserStorage()), ["me"]) });
 
 export const useMembers = (id: number) => {
   const user = useUserId();
