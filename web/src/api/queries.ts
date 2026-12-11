@@ -13,7 +13,7 @@ import type { CatalogSearch, ItemDetailDTO, ItemDTO, ListDTO, Me, Member, MealsD
 //   ["casa", id, "list"]                         the shopping list
 //   ["casa", id, "meals"]                        meals, diet entries and the per-item need
 //   ["casa", id, "settings"]
-//   ["casa", id, "catalog", foldedQuery]         catalog search; depends on the items, so ["casa", id, "items"] changes should also drop it
+//   ["casa", id, "items", "catalog", foldedQuery] catalog search; nested under items so an items invalidation refreshes it too
 const c = (id: number, ...rest: unknown[]) => ["casa", id, ...rest] as const;
 
 export const useMe = () => useQuery({ queryKey: ["me"], queryFn: () => api.get<Me>("/me"), staleTime: 60_000 });
@@ -43,16 +43,17 @@ export const useMeals = (id: number) => useQuery({ queryKey: c(id, "meals"), que
 export const useSettings = (id: number) =>
   useQuery({ queryKey: c(id, "settings"), queryFn: () => api.get<Settings>(`/casas/${id}/settings`), staleTime: 60_000, enabled: id > 0 });
 
-/** Searches the casa's items and the built-in catalog; asks 150 ms after the typing stopped, and not at all for an empty box. */
+/** Searches the casa's items and the built-in catalog; asks 150 ms after the typing stopped, and not at all for an empty box. `current` is true only when `data` answers the text as typed now (not a previous query's results). */
 export function useCatalogSearch(id: number, q: string) {
   const term = useDebounced(q.trim(), 150);
   const key = fold(term);
-  return useQuery({
-    queryKey: c(id, "catalog", key),
+  const query = useQuery({
+    queryKey: c(id, "items", "catalog", key),
     queryFn: () => api.get<CatalogSearch>(`/casas/${id}/catalog?q=${encodeURIComponent(term)}`),
     enabled: id > 0 && key !== "",
     placeholderData: keepPreviousData,
   });
+  return { ...query, current: key !== "" && key === fold(q) && !query.isPlaceholderData && query.data !== undefined };
 }
 
 /** Refreshes the active casa's data (and `me`, which carries the casas' name and role). */

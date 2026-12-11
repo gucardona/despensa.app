@@ -7,7 +7,7 @@ import { ItemSearch } from "./ItemSearch";
 
 const item = (over: Partial<ItemDTO>): ItemDTO => ({
   id: 7, catalogKey: null, name: "Arroz", category: "Mercearia", measure: "mass", unitName: "pacote", unitContent: 5000, weighed: false,
-  yieldBp: null, forecastSource: null, note: "", archived: false, unitsAtHome: 2,
+  yieldBp: null, forecastSource: null, note: "", archived: false, unitsAtHome: 2, contentAtHome: 10000,
   forecast: { dietRate: null, measuredRate: null, measures: 0, used: "", daysLeft: null, toBuy: 0, disagree: false }, ...over,
 });
 const entry: CatalogEntry = { key: "arroz-integral", name: "Arroz integral", category: "Mercearia", measure: "mass", unitName: "pacote", unitContent: 1000, weighed: false };
@@ -60,4 +60,26 @@ test("ItemSearch asks nothing for an empty box", () => {
   renderApp(<ItemSearch casaId={1} onPick={vi.fn()} />);
   expect(screen.queryAllByRole("option")).toHaveLength(0);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+test("ItemSearch ignores Enter and offers no create row until the answer for the typed text is in", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  const real = mockFetch({ body: { items: [item({})], catalog: [] } });
+  const impl = real.getMockImplementation()!;
+  real.mockImplementation(async (url, init) => {
+    await gate;
+    return impl(url, init);
+  });
+  const onPick = vi.fn();
+  renderApp(<ItemSearch casaId={1} onPick={onPick} />);
+  await userEvent.type(screen.getByRole("combobox", { name: "Buscar item" }), "arroz{Enter}");
+  expect(screen.queryAllByRole("option")).toHaveLength(0);
+  expect(onPick).not.toHaveBeenCalled();
+  release();
+  await screen.findByRole("option", { name: /Arroz/ });
+  await userEvent.keyboard("{Enter}");
+  expect(onPick).toHaveBeenCalledWith({ item: expect.objectContaining({ id: 7 }) });
 });

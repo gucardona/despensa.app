@@ -10,14 +10,14 @@ export function ItemSearch({ casaId, onPick, placeholder = "Buscar item", autoFo
   const [active, setActive] = useState(0);
   const id = useId();
   const text = q.trim();
-  const { data } = useCatalogSearch(casaId, q);
-  const found = text === "" ? undefined : data;
+  const { data, current } = useCatalogSearch(casaId, q);
+  const found = current ? data : undefined; // rows only for the text as typed now: never a previous query's, never "Criar" before the answer
 
   const rows: { key: string; label: string; meta?: string; pick: ItemPick }[] = [];
   for (const item of found?.items ?? []) rows.push({ key: `i${item.id}`, label: item.name, meta: item.archived ? "Arquivado" : itemLine(item), pick: { item } });
   for (const entry of found?.catalog ?? []) rows.push({ key: `c${entry.key}`, label: entry.name, meta: entry.category, pick: { entry } });
   const exists = (found?.items ?? []).some((i) => fold(i.name) === fold(text));
-  if (text !== "" && !exists) rows.push({ key: "create", label: `Criar “${text}”`, pick: { create: text } });
+  if (current && !exists) rows.push({ key: "create", label: `Criar “${text}”`, pick: { create: text } });
   const at = Math.min(active, rows.length - 1);
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -53,6 +53,7 @@ export function ItemSearch({ casaId, onPick, placeholder = "Buscar item", autoFo
         }}
         onKeyDown={onKeyDown}
       />
+      <div className="meta" role="status">{text !== "" && !current ? "Buscando…" : ""}</div>
       <div id={`${id}-list`} role="listbox" aria-label="Resultados" className="list-group">
         {rows.map((r, i) => (
           <button key={r.key} id={`${id}-${r.key}`} type="button" role="option" aria-selected={i === at} tabIndex={-1} className="row search-row" onClick={() => onPick(r.pick)}>

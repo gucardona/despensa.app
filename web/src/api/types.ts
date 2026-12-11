@@ -56,6 +56,8 @@ export interface ItemDTO {
   note: string;
   archived: boolean;
   unitsAtHome: number;
+  /** The content of the unfinished units, in base units (g, ml or un). */
+  contentAtHome: number;
   forecast: ForecastDTO;
 }
 

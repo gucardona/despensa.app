@@ -9,22 +9,27 @@ export function formatAmount(measure: Measure, base: number): string {
   return Math.abs(base) < 1000 ? `${num.format(base)} ${small}` : `${num.format(base / 1000)} ${big}`;
 }
 
-/** The plural of a purchase unit's name: "s" after a vowel, "es" after a consonant, unchanged after "s". */
+/** The plural of a purchase unit's name: "ão" → "ões", "il" → "is", "s" after a vowel, "es" after a consonant, unchanged after "s". */
 function plural(name: string): string {
   if (/s$/i.test(name)) return name;
+  if (/ão$/i.test(name)) return `${name.slice(0, -2)}ões`;
+  if (/il$/i.test(name)) return `${name.slice(0, -2)}is`;
   return /[aeiouáéíóúâêôãõ]$/i.test(name) ? `${name}s` : `${name}es`;
 }
 
-/** A count of purchase units with its name: "1 pacote", "3 pacotes", "2 dúzias". */
+/** A count of purchase units with its name: "1 pacote", "3 pacotes", "2 dúzias"; a unit that is itself a measure ("kg", "L") reads as an amount: "1,5 kg". */
 export function formatUnits(n: number, unitName: string): string {
+  const measured: Record<string, [Measure, number]> = { g: ["mass", 1], kg: ["mass", 1000], ml: ["volume", 1], l: ["volume", 1000] };
+  const m = measured[unitName.toLowerCase()];
+  if (m) return formatAmount(m[0], n * m[1]);
   return `${num.format(n)} ${n === 1 ? unitName : plural(unitName)}`;
 }
 
-/** What is at home of an item: "2 pacotes · 10 kg". Count and weighed items show only the units (a weighed lot has its own weight). */
-export function itemLine(item: { measure: Measure; unitName: string; unitContent: number; weighed: boolean; unitsAtHome: number }): string {
-  const units = formatUnits(item.unitsAtHome, item.unitName);
-  if (item.measure === "count" || item.weighed) return units;
-  return `${units} · ${formatAmount(item.measure, item.unitsAtHome * item.unitContent)}`;
+/** What is at home of an item: "2 pacotes · 10 kg" for packaged goods, "1,2 kg" for a weighed item, only the units for a count item. */
+export function itemLine(item: { measure: Measure; unitName: string; weighed: boolean; unitsAtHome: number; contentAtHome: number }): string {
+  if (item.measure === "count") return formatUnits(item.unitsAtHome, item.unitName);
+  if (item.weighed) return formatAmount(item.measure, item.contentAtHome);
+  return `${formatUnits(item.unitsAtHome, item.unitName)} · ${formatAmount(item.measure, item.contentAtHome)}`;
 }
 
 /** The forecast in words: "acabou", "acaba hoje", "acaba amanhã", "acaba em 4 dias"; empty when there is no forecast. */

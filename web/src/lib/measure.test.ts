@@ -15,15 +15,25 @@ describe("measure", () => {
     expect(formatUnits(1, "pacote")).toBe("1 pacote");
     expect(formatUnits(3, "pacote")).toBe("3 pacotes");
     expect(formatUnits(2, "dúzia")).toBe("2 dúzias");
-    expect(formatUnits(2, "kg")).toBe("2 kges");
+    expect(formatUnits(1, "kg")).toBe("1 kg");
+    expect(formatUnits(2, "kg")).toBe("2 kg");
+    expect(formatUnits(1.5, "kg")).toBe("1,5 kg");
+    expect(formatUnits(2, "L")).toBe("2 L");
+    expect(formatUnits(2, "botijão")).toBe("2 botijões");
+    expect(formatUnits(2, "galão")).toBe("2 galões");
+    expect(formatUnits(2, "refil")).toBe("2 refis");
+    expect(formatUnits(2, "lápis")).toBe("2 lápis");
+    expect(formatUnits(2, "caixa")).toBe("2 caixas");
     expect(formatUnits(2, "pães")).toBe("2 pães");
   });
 
   test("itemLine", () => {
-    expect(itemLine({ measure: "mass", unitName: "pacote", unitContent: 5000, weighed: false, unitsAtHome: 2 })).toBe("2 pacotes · 10 kg");
-    expect(itemLine({ measure: "count", unitName: "dúzia", unitContent: 12, weighed: false, unitsAtHome: 2 })).toBe("2 dúzias");
-    expect(itemLine({ measure: "mass", unitName: "lote", unitContent: 1200, weighed: true, unitsAtHome: 1 })).toBe("1 lote");
-    expect(itemLine({ measure: "volume", unitName: "caixinha", unitContent: 1000, weighed: false, unitsAtHome: 0 })).toBe("0 caixinhas · 0 ml");
+    const base = { weighed: false, contentAtHome: 10000 };
+    expect(itemLine({ ...base, measure: "mass", unitName: "pacote", unitsAtHome: 2 })).toBe("2 pacotes · 10 kg");
+    expect(itemLine({ ...base, measure: "mass", unitName: "pacote", unitsAtHome: 2, contentAtHome: 7500 })).toBe("2 pacotes · 7,5 kg"); // units with custom content
+    expect(itemLine({ ...base, measure: "count", unitName: "dúzia", unitsAtHome: 2, contentAtHome: 24 })).toBe("2 dúzias");
+    expect(itemLine({ ...base, measure: "mass", unitName: "kg", weighed: true, unitsAtHome: 1, contentAtHome: 1200 })).toBe("1,2 kg");
+    expect(itemLine({ ...base, measure: "volume", unitName: "caixinha", unitsAtHome: 0, contentAtHome: 0 })).toBe("0 caixinhas · 0 ml");
   });
 
   test("daysLeftLabel", () => {
