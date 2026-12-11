@@ -28,6 +28,8 @@ document is silent, copy gastos.
 - Get a shopping list for a configurable period (a week, a month…) that subtracts what is at home.
 - Record a purchase by ticking the list at the market, with as few taps as possible.
 - Add any household item in a couple of taps from a catalog that already exists.
+- Keep working at the market without signal: ticks, "Comprei", "Acabou um" and stock changes are saved on the phone
+  and sent when the connection comes back.
 
 ## Non-goals (v1)
 
@@ -37,6 +39,7 @@ document is silent, copy gastos.
 - **Prices and money.** Spending lives in gastos.
 - **Nutrition** (calories, macros). Food catalog entries may be linked to the TACO table later; nothing in v1 depends
   on it.
+- **Full offline.** Creating items, editing the diet, settings and members need a connection (see Offline).
 - **Barcode scanning, push notifications, per-person diets.** "What will run out" is shown in the app (days left and
   the list); nobody is notified outside it.
 
@@ -77,6 +80,7 @@ Gustavo picked 1: it is the least work for what the design needs, and TACO can s
 - A built-in catalog of generic items (food, produce, cleaning…), no brands, a free note per item. Adding and using
   must be straightforward.
 - Catalog from option 1 above.
+- Offline at the market is in v1.
 
 ## Design
 
@@ -149,14 +153,20 @@ purchases      (id, casa_id → casas, date TEXT NOT NULL, created_by → users,
 
 units          (id, casa_id → casas, item_id → items, content INT NOT NULL CHECK (> 0),
                 origin TEXT NOT NULL,                       -- purchase | initial
-                purchase_id NULL → purchases, batch_id TEXT NOT NULL,   -- units created by one action share a batch (undo)
+                purchase_id NULL → purchases, created_op TEXT NOT NULL,  -- op_id of the action that created it
                 acquired_on TEXT NOT NULL, finished_on TEXT NULL, finish_seq INT NULL,
+                finished_op TEXT NULL,                      -- op_id of the action that finished it
                 end_reason TEXT NULL,                       -- used | adjusted | discarded
                 created_by → users, created_at)
                INDEX (item_id, finished_on, acquired_on)
 
 list_entries   (id, casa_id → casas, item_id → items, quantity INT NOT NULL CHECK (> 0),
                 created_by → users, created_at, UNIQUE (casa_id, item_id))
+
+ops            (id, casa_id → casas, op_id TEXT NOT NULL, user_id → users, kind TEXT NOT NULL,
+                occurred_on TEXT NOT NULL, result TEXT NOT NULL,   -- JSON answer replayed for a repeated op_id
+                undone_at TEXT NULL, created_at)
+               UNIQUE INDEX ops_op ON ops (casa_id, op_id)
 
 meals          (id, casa_id → casas, name TEXT NOT NULL, position INT NOT NULL)
 diet_entries   (id, casa_id → casas, meal_id → meals, item_id → items, amount INT NOT NULL CHECK (> 0),
@@ -276,8 +286,8 @@ switch. No separate link, no banner. *(Builder's call.)*
   "Acabou um" lives only on Em casa, one path to each thing.
 - **First run:** Em casa empty says "O que vocês têm em casa e quanto dura." with "Adicionar item"; Dieta empty says
   "O que vocês comem em cada refeição, para calcular quanto comprar." with "Adicionar à dieta".
-- **Errors:** a failed tick or "Acabou um" keeps the row as it was and shows "Sem conexão. Tente de novo." with
-  "Tentar de novo". Loading uses the gastos skeletons.
+- **Errors:** quick actions never fail for lack of signal (they wait in the outbox, see Offline). Other writes keep
+  the form as it was and show "Sem conexão. Tente de novo.". Loading uses the gastos skeletons.
 - **Accessibility:** as ux.md (sheets trap focus and close with Esc, toasts in a polite status region, targets
   ≥ 44 px, reduced motion).
 - The list header "Para 7 dias" is read-only; the period changes only in Ajustes. In Ajustes the source reads
@@ -291,20 +301,46 @@ switch. No separate link, no banner. *(Builder's call.)*
 GET    /catalog?q=                       search casa items + catalog [reader]
 GET    /items            POST /items     list / create (from catalog key or free) [reader] / [editor]
 GET    /items/{id}       PATCH /items/{id}   detail with both forecasts / edit, archive [reader] / [editor]
-POST   /items/{id}/purchase   {quantity, content?, date?}  → units in today's trip; returns batchId [editor]
-POST   /items/{id}/finish     {date?}     finishes the oldest unfinished unit as used; returns unitId [editor]
-POST   /units/{id}/unfinish               undo of a finish [editor]
-PUT    /items/{id}/stock      {units, reason}   adjust stock; returns batchId [editor]
-DELETE /batches/{batchId}                 undo of a purchase or of an adjustment, in one transaction [editor]
+POST   /items/{id}/purchase   {opId, occurredOn, quantity, content?}   units in that day's trip [editor]
+POST   /items/{id}/finish     {opId, occurredOn}   finishes the oldest unfinished unit as used [editor]
+PUT    /items/{id}/stock      {opId, occurredOn, units, reason}   adjust stock [editor]
+POST   /list                  {opId, itemId, quantity}             manual entry [editor]
+POST   /ops/{opId}/undo                   undoes whatever that op did, in one transaction [editor]
+POST   /ops                   {ops: [...]} the same writes in a batch, for the offline outbox [editor]
 GET    /list                              suggested + manual, grouped [reader]
-POST   /list   DELETE /list/{itemID}      manual entries [editor]
+DELETE /list/{itemID}                    remove a manual entry [editor]
 GET    /meals  POST/PATCH/DELETE /meals…  meals [reader]/[editor]
 POST/PATCH/DELETE /diet…                  diet entries [editor]
 GET    /settings   PATCH /settings        period and default source [reader]/[owner]
 ```
 
-Undo of "Acabou um" needs the id of the unit it finished: the `finish` response returns it. Every write notifies the
-casa over SSE, as gastos.
+Every write notifies the casa over SSE, as gastos.
+
+### Offline (market and pantry)
+
+The four quick actions (tick/"Comprei", "Acabou um", "Ajustar estoque", "Adicionar à lista") work without signal.
+Everything else (creating an item, diet, settings, members) shows "Sem conexão. Tente de novo." as usual.
+
+- **Every quick write has an `opId`** (a UUID made on the phone) and an `occurredOn` (the date on the phone, in the
+  casa's timezone, when it was tapped). The server records it in `ops`; a repeated `opId` returns the stored result
+  and changes nothing, so a resend never doubles a purchase. `occurredOn` cannot be in the future nor more than 30
+  days old.
+- **Undo is by `opId`** for every quick action, online or not: units remember the op that created or finished them.
+  Undoing an op that has not been sent yet just removes it from the phone.
+- **Outbox on the phone:** writes go to a queue in `localStorage`, tagged with the user id, applied at once to the
+  screen (optimistic), and sent in order through `POST /ops` when the browser is online, on app start, and every
+  30 s while items wait. A small line under the page title says "3 alterações para enviar" while the queue is not
+  empty. Only the same user's queue is sent; on 401 it waits for login.
+- **Data to work offline:** the last answers for the list, Em casa and items are kept in `localStorage` and shown
+  when the network fails, with "Sem conexão · atualizado às 14:32" under the title.
+- **App shell offline:** a small hand-written service worker (`web/public/sw.js`) caches `index.html` and the built
+  assets so the app opens without signal. No new runtime dependency (app-standard): no Workbox, no IndexedDB wrapper.
+  *(Builder's call; a few kB of data fit `localStorage`.)*
+- **Conflicts** are rare because quick writes add to history: a purchase always applies. A finish that finds no
+  stock (the other person already marked it) is skipped and reported; a stock adjustment is "last one wins". After
+  a sync, skipped ops show one toast: "1 alteração não se aplicou: Arroz já tinha acabado".
+- Rafa sees the purchases when the phone that made them comes back online; until then the list on Rafa's phone is
+  stale. Accepted.
 
 ### Tests
 
@@ -314,8 +350,11 @@ casa over SSE, as gastos.
   threshold).
 - `internal/catalog`: the embedded file parses, keys are unique, every category is known, every content > 0.
 - API tests with real SQLite (app-standard), today frozen.
+- API: the same `opId` twice applies once; `POST /ops` in order; a finish with no stock is skipped; undo by op.
+- Vitest: the outbox (queue, order, retry, per user, undo of an unsent op).
 - Playwright (desktop and Pixel 5): sign up, add rice from the catalog, record 2 packs, finish one, see "acaba em",
-  add a diet entry, see the list for 7 days, tick an item, undo.
+  add a diet entry, see the list for 7 days, tick an item, undo. Offline: `context.setOffline(true)`, tick two
+  items, reload (the app opens from the service worker), go online, see both purchases saved once.
 
 ## Delivery
 
