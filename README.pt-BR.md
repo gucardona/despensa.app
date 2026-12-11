@@ -4,14 +4,19 @@
 
 Uma despensa de casa. Registra o que há em casa por unidade, prevê quando cada item acaba a partir da dieta e do ritmo real de uso das unidades, e monta a lista de compras da próxima ida ao mercado. Um único binário Go serve a API e o app web, e os dados ficam num arquivo SQLite.
 
-Esta é a base: login, casas com membros e papéis, atualização em tempo real e o esqueleto do app (Lista, Em casa, Dieta). A despensa em si chega nas próximas mudanças (veja `docs/superpowers/specs/`).
+O desenho está em `docs/superpowers/specs/`.
 
 ## O que faz
 
+- Em casa: cada item por unidade de compra ("2 pacotes · 10 kg"), com quantos dias dura
+- Dieta: o que a casa come em cada refeição, que dá o consumo diário de cada item
+- Lista: a lista de compras dos próximos 7 dias (configurável), calculada pela dieta, pelo ritmo real de uso das unidades e pelo que há em casa. Marcar um item no mercado registra a compra
+- "Comprei", "Acabou um" e marcar a lista também funcionam sem sinal: ficam guardados no celular e são enviados quando a conexão volta, uma vez cada
+- Um catálogo embutido de itens genéricos em português, então adicionar um item é uma busca e um toque
 - Casas com membros e papéis (owner, editor, reader)
 - Cadastro por código de convite e sessões por cookie httpOnly
 - Atualização em tempo real entre abas, aparelhos e membros, sem recarregar (SSE em `/api/events`)
-- App web pensado para o celular, instalável como PWA
+- App web pensado para o celular, instalável como PWA, com um service worker que abre o app sem sinal
 
 ## Stack
 
@@ -24,10 +29,12 @@ Esta é a base: login, casas com membros e papéis, atualização em tempo real 
 
 ```text
 cmd/despensa/         main: config, banco, servidor e tarefas em segundo plano
-internal/api/         rotas e middleware HTTP, com um pacote por área: casa, auth, e httpx para o que é comum
+internal/api/         rotas e middleware HTTP, com um pacote por área: casa, auth, pantry (itens, lista, ações rápidas), diet, e httpx para o que é comum
+internal/catalog/     o catálogo embutido (catalog.json) e a busca sem diferenciar acentos
 internal/config/      variáveis de ambiente
 internal/db/          schema.sql, migrações, abertura e backup do banco
 internal/events/      barramento de eventos por trás do SSE
+internal/forecast/    dias restantes e quantidade a comprar, pela dieta e pelo consumo medido
 web/                  app web (web/dist vai embutido no binário)
 docs/                 design docs, planos e operação
 ```
@@ -59,18 +66,23 @@ O servidor sobe em `:8002`. Teste com `curl localhost:8002/healthz`.
 | `DESPENSA_DEV` | `false` | libera CORS de `localhost:5173` |
 | `DESPENSA_INVITE_CODE` | vazio | um código de cadastro fixo, aceito depois da primeira conta (mínimo de 8 caracteres). Opcional: o jeito usual são códigos de uso único de `despensa invite [duração]` (no servidor, `sudo despensa-invite`, depois de instalar o script como root: veja `docs/ops/vdi-setup.md`). Sem nenhum dos dois, o cadastro fecha depois do primeiro usuário |
 
+## Catálogo
+
+O catálogo é o `internal/catalog/catalog.json`, embutido no binário: uma entrada por item genérico (`key`, `name`, `category`, `measure`, `unitName`, `unitContent`, e opcionais `yieldBp` e `aliases`). Uma nova entrada de catálogo é uma PR no `internal/catalog/catalog.json`; o `go test ./internal/catalog` confere o formato.
+
 ## Testes
 
 ```bash
 # backend
 go vet ./...
 go test -race ./...
+golangci-lint run   # confere só o que a branch adiciona
 
 # app web (dentro de web/)
 npm run lint        # Biome
 npm run typecheck
 npm test            # unidade e componentes
-npm run build && npm run e2e   # navegador contra o binário Go real, em desktop e celular
+npm run build && npm run e2e   # navegador contra o binário Go real, em desktop e celular (precisa de `npx playwright install chromium` uma vez)
 ```
 
 O CI roda tudo isso, além de `gofmt`, `golangci-lint`, `govulncheck`, `npm audit`, zizmor e CodeQL.
