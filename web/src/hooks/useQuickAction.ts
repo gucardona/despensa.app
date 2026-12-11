@@ -3,9 +3,9 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { firstName, useApp } from "../app/context";
 import { browserStorage } from "../lib/cache";
 import { today } from "../lib/dates";
-import { type OpResult, Outbox, postOps, type QuickOp } from "../lib/outbox";
+import { type OpResult, Outbox, postOps, type QuickOp, sendAs, setSignedInUser } from "../lib/outbox";
 import { useToast } from "../ui/Toast";
-import { applyOptimistic } from "./optimistic";
+import { applyOptimistic, undoOptimistic } from "./optimistic";
 
 // The quick actions (purchase, finish, stock, list and their undo) go through the outbox: shown at once, sent when there
 // is signal. One Outbox per user for the whole page, so every screen shares its queue and its one-at-a-time flush.
@@ -22,7 +22,7 @@ export function outboxFor(userId: number): Outbox {
   return box;
 }
 
-/** How to take back the screen change of an op still on the phone, by op id. */
+/** How to take back the screen change of an op still on the phone, by op id; lost on reload, where undoOptimistic stands in. */
 const reverts = new Map<string, () => void>();
 
 /** The one toast for the ops that did not apply ("1 alteração não se aplicou: Arroz já tinha acabado"), or null. */
@@ -37,7 +37,7 @@ const listOrItems = (q: { queryKey: readonly unknown[] }) => q.queryKey[0] === "
 
 /** Sends the queue and reports: refreshes the list and items after anything was answered, one toast for what did not apply, and a 401 sends to the login. */
 async function flushAndReport(box: Outbox, qc: QueryClient, toast: (m: string) => void) {
-  const { sent, stopped } = await box.flush(postOps);
+  const { sent, stopped } = await box.flush(sendAs(box.userId, postOps)); // stops if the user signs out mid-flush
   for (const r of sent) reverts.delete(r.opId);
   if (sent.length > 0) void qc.invalidateQueries({ predicate: listOrItems });
   const failed = failureText(sent);
@@ -70,7 +70,9 @@ export function useQuickAction(): (op: QuickInput) => string {
         toast("Você só pode ver esta casa.");
         return "";
       }
+      setSignedInUser(user.id); // whoever taps is the one signed in on this page
       const box = outboxFor(user.id);
+      const target = input.kind === "undo" ? box.pending().find((o) => o.opId === input.targetOpId) : undefined;
       const op: QuickOp = { ...input, opId: crypto.randomUUID(), occurredOn: input.occurredOn ?? today() };
       box.enqueue(op);
       const cancelled = op.kind === "undo" && !box.pending().some((o) => o.opId === op.opId);
@@ -78,7 +80,9 @@ export function useQuickAction(): (op: QuickInput) => string {
         // a refetch already on its way would bring the data from before the op over the change
         await qc.cancelQueries({ predicate: (q) => listOrItems(q) && q.queryKey[1] === op.casaId });
         if (cancelled) {
-          reverts.get(op.targetOpId ?? "")?.();
+          const revert = reverts.get(op.targetOpId ?? "");
+          if (revert) revert();
+          else if (target) undoOptimistic(qc, target); // after a reload the revert is gone; work it out from the cache
           reverts.delete(op.targetOpId ?? "");
           void qc.invalidateQueries({ queryKey: ["casa", op.casaId] });
           return;
@@ -108,11 +112,12 @@ export function useOutboxSync() {
   const flush = useFlush();
   const pending = usePendingCount(user.id);
   useEffect(() => {
+    setSignedInUser(user.id);
     void flush();
     const online = () => void flush();
     window.addEventListener("online", online);
     return () => window.removeEventListener("online", online);
-  }, [flush]);
+  }, [flush, user.id]);
   useEffect(() => {
     if (pending === 0) return;
     const t = setInterval(() => void flush(), 30_000);

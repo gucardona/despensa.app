@@ -154,3 +154,48 @@ export function applyOptimistic(qc: QueryClient, op: QuickOp, who: string): (() 
       return null;
   }
 }
+
+/**
+ * The inverse of op's optimistic effect, read from the cached data alone: for an op still on the phone after a reload, when
+ * the revert applyOptimistic returned is gone with the page. Best effort; a stock adjustment cannot know the count before it,
+ * so it changes nothing here and the caller's invalidation brings the server's numbers when there is signal.
+ */
+export function undoOptimistic(qc: QueryClient, op: QuickOp): void {
+  const { casaId } = op;
+  const itemId = op.itemId ?? 0;
+  switch (op.kind) {
+    case "purchase": {
+      const quantity = op.quantity ?? 1;
+      const l = qc.getQueryData<ListDTO>(listKey(casaId));
+      const bought = l?.boughtToday.some((b) => b.opId === op.opId);
+      if (l && !bought) return; // the cache was refetched since: it does not hold this purchase
+      patchItem(qc, casaId, itemId, (i) => ({
+        ...i,
+        unitsAtHome: Math.max(0, i.unitsAtHome - quantity),
+        contentAtHome: Math.max(0, i.contentAtHome - quantity * (op.content ?? i.unitContent)),
+      }));
+      const item = findItem(qc, casaId, itemId);
+      patchList(qc, casaId, (x) => {
+        const rest = { ...x, boughtToday: x.boughtToday.filter((b) => b.opId !== op.opId) };
+        if (!item) return rest;
+        const entry: ListEntryDTO = {
+          itemId, name: item.name, measure: item.measure, unitName: item.unitName, unitContent: item.unitContent, weighed: item.weighed,
+          quantity: item.weighed ? (op.content ?? quantity) : quantity, daysLeft: item.forecast.daysLeft, manual: false, addedBy: null,
+        };
+        return putEntry(rest, entry, item.category);
+      });
+      return;
+    }
+    case "finish":
+      patchItem(qc, casaId, itemId, (i) => ({ ...i, unitsAtHome: i.unitsAtHome + 1, contentAtHome: i.contentAtHome + perUnit(i) }));
+      return;
+    case "list":
+      patchList(qc, casaId, (l) => {
+        const manual = l.groups.some((g) => g.entries.some((e) => e.itemId === itemId && e.manual));
+        return manual ? takeEntry(l, itemId).list : l;
+      });
+      return;
+    default:
+      return;
+  }
+}

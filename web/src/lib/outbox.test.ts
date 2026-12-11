@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { bodyOf, mockFetch } from "../test/fixtures";
-import { Outbox, type OpResult, postOps, type QuickOp } from "./outbox";
+import { Outbox, type OpResult, postOps, type QuickOp, sendAs, setSignedInUser } from "./outbox";
 
 /** A Storage in memory, so each test starts empty and can make setItem fail. */
 class MemStorage implements Storage {
@@ -114,6 +114,70 @@ describe("Outbox", () => {
     answer(applied([a]));
     await flushing;
     expect(box.pending()).toEqual([u]);
+  });
+
+  test("an undo of an op waiting in a later batch of the same flush cancels it before it is sent", async () => {
+    const box = new Outbox(storage, 1);
+    const [a, b] = [op({ casaId: 1 }), op({ casaId: 2 })];
+    box.enqueue(a);
+    box.enqueue(b);
+    let answer!: (r: OpResult[]) => void;
+    const sent: string[] = [];
+    const send = vi.fn((casa: number, ops: QuickOp[]) => {
+      sent.push(...ids(ops));
+      return casa === 1 ? new Promise<OpResult[]>((r) => { answer = r; }) : Promise.resolve(applied(ops));
+    });
+    const flushing = box.flush(send);
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    box.enqueue(op({ kind: "undo", itemId: undefined, casaId: 2, targetOpId: b.opId }));
+    answer(applied([a]));
+    await flushing;
+    expect(sent).toEqual([a.opId]);
+    expect(box.pending()).toEqual([]);
+  });
+
+  test("the same holds past the first 100 ops of a casa", async () => {
+    const box = new Outbox(storage, 1);
+    const all = Array.from({ length: 101 }, () => op());
+    for (const o of all) box.enqueue(o);
+    let answer!: (r: OpResult[]) => void;
+    const sent: string[] = [];
+    const flushing = box.flush((_c, ops) => {
+      sent.push(...ids(ops));
+      return sent.length === 100 ? new Promise<OpResult[]>((r) => { answer = r; }) : Promise.resolve(applied(ops));
+    });
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    box.enqueue(op({ kind: "undo", itemId: undefined, targetOpId: all[100].opId }));
+    answer(applied(all.slice(0, 100)));
+    await flushing;
+    expect(sent).toEqual(ids(all.slice(0, 100)));
+    expect(box.pending()).toEqual([]);
+  });
+
+  test("sendAs stops the flush once the user is no longer signed in", async () => {
+    setSignedInUser(1);
+    const box = new Outbox(storage, 1);
+    const [a, b] = [op({ casaId: 1 }), op({ casaId: 2 })];
+    box.enqueue(a);
+    box.enqueue(b);
+    let answer!: (r: OpResult[]) => void;
+    const send = vi.fn((casa: number, ops: QuickOp[]) => (casa === 1 ? new Promise<OpResult[]>((r) => { answer = r; }) : Promise.resolve(applied(ops))));
+    const flushing = box.flush(sendAs(1, send));
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    setSignedInUser(0); // signed out while casa 1 was on its way
+    answer(applied([a]));
+    expect((await flushing).stopped).toBe("unauthenticated");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(box.pending()).toEqual([b]);
+  });
+
+  test("sendAs sends nothing for another user", async () => {
+    setSignedInUser(2);
+    const box = new Outbox(storage, 1);
+    box.enqueue(op());
+    const send = vi.fn(async (_c: number, ops: QuickOp[]) => applied(ops));
+    expect((await box.flush(sendAs(1, send))).stopped).toBe("unauthenticated");
+    expect(send).not.toHaveBeenCalled();
   });
 
   test("corrupt or foreign storage reads as an empty queue", () => {

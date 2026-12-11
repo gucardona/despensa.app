@@ -1,5 +1,6 @@
 import { beforeEach, expect, test } from "vitest";
-import { clearQueries, loadQuery, saveQuery } from "./cache";
+import { clearQueries, forgetUser, loadQuery, saveQuery } from "./cache";
+import { signedInUser, setSignedInUser } from "./outbox";
 
 beforeEach(() => localStorage.clear());
 
@@ -38,4 +39,10 @@ test("clearQueries wipes one user's cache and nothing else", () => {
   expect(loadQuery(localStorage, 2, ["a"])).toEqual({ data: 3, at: 1 });
   expect(localStorage.getItem("despensa:outbox:1")).toBe("[]");
   expect(localStorage.getItem("casaId")).toBe("1");
+});
+
+test("signing out also stops the user's outbox from sending", () => {
+  setSignedInUser(1);
+  forgetUser(localStorage, 1);
+  expect(signedInUser()).toBe(0);
 });

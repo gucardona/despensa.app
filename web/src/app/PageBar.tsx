@@ -29,7 +29,8 @@ const subscribeOnline = (fn: () => void) => {
   };
 };
 
-const screens = ["list", "items", "meals"];
+/** The screens' own data (list, item lists, meals); item details and catalog searches failing say nothing about the connection. */
+const isScreen = (key: readonly unknown[]) => key[2] === "list" || key[2] === "meals" || (key[2] === "items" && (key[3] === "active" || key[3] === "all"));
 const hhmm = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" });
 
 /** "3 alterações para enviar" while the outbox has something; "Sem conexão · atualizado às 14:32" offline or after a failed fetch; else null. */
@@ -42,8 +43,8 @@ function useSyncStatus(): string | null {
   const offline = useSyncExternalStore(
     useCallback((fn: () => void) => cache.subscribe(fn), [cache]),
     () => {
-      const mine = cache.findAll({ queryKey: ["casa", casa.id] }).filter((q) => screens.includes(q.queryKey[2] as string));
-      const failed = mine.some((q) => q.state.status === "error");
+      const mine = cache.findAll({ queryKey: ["casa", casa.id] }).filter((q) => isScreen(q.queryKey));
+      const failed = mine.some((q) => q.state.status === "error" && q.getObserversCount() > 0); // a screen on view whose last fetch failed
       const at = Math.min(...mine.filter((q) => q.state.data !== undefined && q.state.dataUpdatedAt > 0).map((q) => q.state.dataUpdatedAt));
       return `${failed ? 1 : 0}:${Number.isFinite(at) ? at : 0}`;
     },

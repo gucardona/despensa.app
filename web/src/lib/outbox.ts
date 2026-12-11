@@ -64,7 +64,11 @@ export class Outbox {
     }
   }
 
-  /** Adds an op at the end. An undo whose target has not left the phone yet removes the target instead, and is not queued. */
+  /**
+   * Adds an op at the end. An undo whose target has not left the phone yet removes the target instead, and is not queued;
+   * a running flush checks the queue again before each batch, so the target is not sent. An undo of an op in the batch on
+   * its way is queued, to follow it.
+   */
   enqueue(op: QuickOp): void {
     const ops = this.pending();
     const target = op.kind === "undo" ? ops.findIndex((o) => o.opId === op.targetOpId) : -1;
@@ -100,7 +104,10 @@ export class Outbox {
     const sent: OpResult[] = [];
     for (const [casaId, ops] of byCasa) {
       for (let i = 0; i < ops.length; i += MAX_BATCH) {
-        const batch = ops.slice(i, i + MAX_BATCH);
+        // an undo enqueued while an earlier batch was out may have cancelled ops of this one
+        const still = new Set(this.pending().map((o) => o.opId));
+        const batch = ops.slice(i, i + MAX_BATCH).filter((o) => still.has(o.opId));
+        if (batch.length === 0) continue;
         for (const o of batch) this.inFlight.add(o.opId);
         let results: OpResult[];
         try {
@@ -130,6 +137,25 @@ export class Outbox {
     }
     for (const fn of this.listeners) fn();
   }
+}
+
+/** The user signed in on this page, 0 when nobody is; set by the app, cleared on sign out. */
+let currentUser = 0;
+
+/** Records who is signed in (0 on sign out), for sendAs. */
+export function setSignedInUser(userId: number): void {
+  currentUser = userId;
+}
+
+/** Who is signed in, as last recorded. */
+export const signedInUser = () => currentUser;
+
+/** Wraps `send` so each batch first checks that `userId` is still the one signed in; otherwise it fails as a 401 and the flush stops. */
+export function sendAs(userId: number, send: SendOps): SendOps {
+  return (casaId, ops) => {
+    if (currentUser !== userId) return Promise.reject(Object.assign(new Error("signed out"), { status: 401 }));
+    return send(casaId, ops);
+  };
 }
 
 /** Server statuses worth retrying later: the op may apply then. Any other refusal of the whole batch answers every op as rejected. */

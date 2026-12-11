@@ -3,9 +3,9 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, test } from "vitest";
 import type { ItemDTO, ListDTO, ListEntryDTO } from "../api/types";
-import { Outbox, type QuickOp } from "../lib/outbox";
+import { Outbox, type QuickOp, setSignedInUser } from "../lib/outbox";
 import { appCtx, bodyOf, mockFetch, renderApp } from "../test/fixtures";
-import { failureText, useQuickAction } from "./useQuickAction";
+import { failureText, outboxFor, useFlush, useQuickAction } from "./useQuickAction";
 
 const forecast = { dietRate: null, measuredRate: null, measures: 0, used: "" as const, daysLeft: 4, toBuy: 0, disagree: false };
 const arroz: ItemDTO = {
@@ -38,6 +38,12 @@ function BuyThenUndo() {
       <button type="button" onClick={() => quick({ casaId: 1, kind: "undo", targetOpId: last, label: "Arroz" })}>desfazer</button>
     </>
   );
+}
+
+/** A button that sends the queue now, as the Shell's sync does. */
+function Flush() {
+  const flush = useFlush();
+  return <button type="button" onClick={() => void flush()}>enviar</button>;
 }
 
 /** Answers POST /ops with one result per op (`status` picks it), and anything else with `{}`. */
@@ -112,11 +118,65 @@ describe("useQuickAction", () => {
     expect(qc.getQueryState(listKey)!.isInvalidated).toBe(true);
   });
 
+  test("after a reload, undo of a purchase still on the phone puts the cached data back", async () => {
+    offline();
+    const pending: QuickOp = { opId: "op-reload-1", casaId: 1, kind: "purchase", itemId: 1, quantity: 2, occurredOn: "2026-12-11", label: "Arroz" };
+    new Outbox(localStorage, 1).enqueue(pending);
+    // the cache as the optimistic purchase left it, read back after the reload (no revert in memory)
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(itemsKey, [{ ...arroz, unitsAtHome: 4, contentAtHome: 20000 }]);
+    qc.setQueryData(listKey, { ...list, groups: [], boughtToday: [{ opId: "op-reload-1", itemId: 1, name: "Arroz", quantity: 2, content: 5000, unitName: "pacote", measure: "mass" }] });
+    renderApp(<Buttons ops={[{ casaId: 1, kind: "undo", targetOpId: "op-reload-1", label: "Arroz" }]} />, appCtx(), "/", qc);
+    await userEvent.setup().click(screen.getByRole("button", { name: "op 0" }));
+    await waitFor(() => expect(qc.getQueryData<ListDTO>(listKey)!.boughtToday).toEqual([]));
+    expect(qc.getQueryData<ListDTO>(listKey)!.groups).toMatchObject([{ category: "Mercearia", entries: [{ itemId: 1, quantity: 2, manual: false }] }]);
+    expect(qc.getQueryData<ItemDTO[]>(itemsKey)![0]).toMatchObject({ unitsAtHome: 2, contentAtHome: 10000 });
+    expect(queued()).toEqual([]);
+  });
+
+  test("after a reload, undo of a finish or a list entry still on the phone puts the cached data back", async () => {
+    offline();
+    const box = new Outbox(localStorage, 1);
+    box.enqueue({ opId: "op-reload-2", casaId: 1, kind: "finish", itemId: 1, occurredOn: "2026-12-11", label: "Arroz" });
+    box.enqueue({ opId: "op-reload-3", casaId: 1, kind: "list", itemId: 2, quantity: 1, occurredOn: "2026-12-11", label: "Feijão" });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(itemsKey, [{ ...arroz, unitsAtHome: 1, contentAtHome: 5000 }]);
+    const feijao: ListEntryDTO = { ...entry, itemId: 2, name: "Feijão", quantity: 1, manual: true, addedBy: "Ana" };
+    qc.setQueryData(listKey, { ...list, groups: [{ category: "Mercearia", emoji: "🛒", entries: [entry, feijao] }] });
+    renderApp(
+      <Buttons ops={[{ casaId: 1, kind: "undo", targetOpId: "op-reload-2", label: "Arroz" }, { casaId: 1, kind: "undo", targetOpId: "op-reload-3", label: "Feijão" }]} />,
+      appCtx(), "/", qc,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "op 0" }));
+    await user.click(screen.getByRole("button", { name: "op 1" }));
+    await waitFor(() => expect(qc.getQueryData<ItemDTO[]>(itemsKey)![0]).toMatchObject({ unitsAtHome: 2, contentAtHome: 10000 }));
+    await waitFor(() => expect(qc.getQueryData<ListDTO>(listKey)).toEqual(list));
+    expect(queued()).toEqual([]);
+  });
+
   test("skipped and rejected ops are told in one toast", async () => {
     server((o) => (o.kind === "finish" ? { status: "skipped", message: "Arroz já tinha acabado" } : { status: "applied" }));
     const { toast, user } = setup([{ casaId: 1, kind: "finish", itemId: 1, label: "Arroz" }]);
     await user.click(screen.getByRole("button", { name: "op 0" }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("1 alteração não se aplicou: Arroz já tinha acabado"));
+  });
+
+  test("nothing is sent once the user signed out", async () => {
+    const f = server();
+    const { user } = setup([{ casaId: 1, kind: "finish", itemId: 1, label: "Arroz" }]);
+    await user.click(screen.getByRole("button", { name: "op 0" }));
+    await waitFor(() => expect(queued()).toEqual([]));
+    expect(f.mock.calls.filter(([u]) => u === "/api/casas/1/ops")).toHaveLength(1);
+    setSignedInUser(0);
+    new Outbox(localStorage, 1).enqueue({ opId: "op-after-out", casaId: 1, kind: "finish", itemId: 1, occurredOn: "2026-12-11", label: "Arroz" });
+    // the Shell's sync would try now; the guard turns it into a stop
+    expect(outboxFor(1).pending()).toHaveLength(1);
+    renderApp(<Flush />);
+    await user.click(screen.getByRole("button", { name: "enviar" }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(f.mock.calls.filter(([u]) => u === "/api/casas/1/ops")).toHaveLength(1);
+    expect(queued()).toHaveLength(1);
   });
 
   test("a reader cannot queue anything", async () => {

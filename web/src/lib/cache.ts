@@ -1,6 +1,8 @@
 // The last answers of the screens, kept in localStorage per user so the app opens with data when the network fails.
 // One storage key per query: "despensa:cache:v1:<userId>:<JSON of the query key>". A new VERSION ignores older entries.
 
+import { setSignedInUser, signedInUser } from "./outbox";
+
 const VERSION = 1;
 const prefix = (userId: number) => `despensa:cache:v${VERSION}:${userId}:`;
 const keyOf = (userId: number, key: readonly unknown[]) => prefix(userId) + JSON.stringify(key);
@@ -96,6 +98,7 @@ export function forgetLastUser(storage: Storage): void {
 
 /** On sign out: wipes the user's cached answers and forgets them as the last user. Their outbox stays for their next sign in. */
 export function forgetUser(storage: Storage, userId: number): void {
+  if (signedInUser() === userId) setSignedInUser(0); // a flush on its way stops before its next batch
   clearQueries(storage, userId);
   if (lastUser(storage) === userId) forgetLastUser(storage);
 }

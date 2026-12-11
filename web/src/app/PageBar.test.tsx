@@ -1,4 +1,5 @@
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, useQuery } from "@tanstack/react-query";
+import { api } from "../api/client";
 import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +22,13 @@ function cached() {
 function ListBar() {
   useList(1);
   return <PageBar />;
+}
+
+/** The PageBar next to an item detail and a catalog search, which say when both failed. */
+function Others() {
+  const detail = useQuery({ queryKey: ["casa", 1, "items", "detail", 1], queryFn: () => api.get("/casas/1/items/1") });
+  const search = useQuery({ queryKey: ["casa", 1, "items", "catalog", "arr"], queryFn: () => api.get("/casas/1/catalog?q=arr") });
+  return <><PageBar /><p>{detail.isError && search.isError ? "falharam" : "carregando"}</p></>;
 }
 
 const setOnline = (on: boolean) => vi.spyOn(navigator, "onLine", "get").mockReturnValue(on);
@@ -92,5 +100,23 @@ describe("PageBar", () => {
     mockFetch(() => { throw new TypeError("Failed to fetch"); });
     renderApp(<ListBar />, appCtx(), "/", cached());
     expect(await screen.findByText("Sem conexão · atualizado às 14:32")).toBeTruthy();
+  });
+
+  it("a failed catalog search or item detail is no sign of being offline", async () => {
+    setOnline(true);
+    mockFetch(() => { throw new TypeError("Failed to fetch"); });
+    const qc = cached();
+    qc.setQueryData(["casa", 1, "items", "detail", 1], {}, { updatedAt: at1432 });
+    renderApp(<Others />, appCtx(), "/", qc);
+    expect(await screen.findByText("falharam")).toBeTruthy();
+    expect(screen.queryByText(/Sem conexão/)).toBeNull();
+  });
+
+  it("an errored list nobody shows any more is no sign of being offline", async () => {
+    setOnline(true);
+    const qc = cached();
+    await qc.fetchQuery({ queryKey: ["casa", 1, "meals"], queryFn: () => Promise.reject(new TypeError("Failed to fetch")) }).catch(() => undefined);
+    renderApp(<PageBar />, appCtx(), "/", qc);
+    expect(screen.queryByText(/Sem conexão/)).toBeNull();
   });
 });
