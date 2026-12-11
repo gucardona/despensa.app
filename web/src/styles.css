@@ -181,6 +181,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .segmented { display: inline-flex; padding: 3px; border-radius: var(--radius-control); background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .segmented button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 9px; background: none; color: var(--muted); font-weight: 500; }
 .segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; }
+.segmented button:disabled { opacity: 0.55; }
 .segmented button:focus-visible { outline-offset: 0; } /* the ring stays inside the 3px track */
 
 /* ---------- grouped lists ---------- */
@@ -440,6 +441,7 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .pantry-row:first-child { border-top: 0; }
 .pantry-row .row { flex: 1; border-top: 0; grid-template-columns: 28px 1fr; }
 .pantry-text { display: grid; }
+.row > .pantry-text:only-child { grid-column: 1 / -1; } /* rows with no emoji: the text takes the whole row, not the 28px column */
 .finish-btn { flex: none; min-width: 44px; min-height: 44px; color: var(--accent); }
 .stock-count { min-width: 2ch; font-size: 24px; font-weight: 700; }
 .field-row .icon-btn:first-of-type { margin-left: auto; }

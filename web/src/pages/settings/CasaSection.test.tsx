@@ -89,6 +89,7 @@ describe("Casa screen: forecast settings", () => {
     expect((await screen.findByRole("button", { name: "7" })).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Automático" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("Automático usa o consumo medido quando houver, senão a dieta.")).toBeTruthy();
+    expect(screen.queryByText("Só o dono da casa altera.")).toBeNull();
   });
 
   it("the owner picks a preset period", async () => {
@@ -154,6 +155,7 @@ describe("Casa screen: forecast settings", () => {
     expect(thirty.disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Consumo" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Outro" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText("Só o dono da casa altera.").length).toBeGreaterThan(0);
     await user.click(thirty);
     expect(writes(fetch)).toHaveLength(0);
   });

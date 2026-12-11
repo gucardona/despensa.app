@@ -41,6 +41,8 @@ function EntryForm({ meal, entry, onClose, Search, ensureItem }: { meal: MealDTO
   const [made, setMade] = useState<DietItem | null>(null); // the item once created, so a retry after a failed save does not create it again
   const [invalid, setInvalid] = useState("");
   const [saveError, setSaveError] = useState("");
+  const saving = useRef(false);
+  const [working, setWorking] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const showing = entry !== undefined || picked !== null;
   useEffect(() => { if (showing) heading.current?.focus(); }, [showing]);
@@ -57,6 +59,18 @@ function EntryForm({ meal, entry, onClose, Search, ensureItem }: { meal: MealDTO
   }
 
   async function save() {
+    if (saving.current) return; // a double tap must not create the item or the entry twice
+    saving.current = true;
+    try {
+      await saveOnce();
+    } finally {
+      saving.current = false;
+      setWorking(false);
+    }
+  }
+
+  async function saveOnce() {
+    setWorking(true);
     const n = validAmount();
     if (n === null) return;
     setInvalid("");
@@ -102,7 +116,7 @@ function EntryForm({ meal, entry, onClose, Search, ensureItem }: { meal: MealDTO
           </div>
           {(invalid || saveError || error) && <p className="error" role="alert">{invalid || saveError || error}</p>}
           <div className="actions">
-            <button type="button" className="btn full" disabled={busy} onClick={() => void save()}>Salvar</button>
+            <button type="button" className="btn full" disabled={busy || working} onClick={() => void save()}>Salvar</button>
             {entry && (
               <ConfirmButton
                 label="Remover da dieta" confirmLabel="Confirmar remoção" className="btn ghost full" confirmClassName="btn danger full" disabled={busy}

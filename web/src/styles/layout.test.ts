@@ -51,3 +51,15 @@ describe("money that leaves is red", () => {
     expect(css).toMatch(/\.flows \.out::before\s*\{[^}]*background:\s*var\(--over\)/);
   });
 });
+
+describe("rows with a single text column", () => {
+  it("a row whose only child is the text spans every column instead of the 28px emoji one", () => {
+    expect(css).toMatch(/\.row > \.pantry-text:only-child\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
+  });
+});
+
+describe("read-only controls", () => {
+  it("a disabled segmented control looks inactive", () => {
+    expect(css).toMatch(/\.segmented button:disabled\s*\{[^}]*opacity:/);
+  });
+});

@@ -113,6 +113,7 @@ function Forecast() {
       <section className="sec">
         <h2>Período da compra</h2>
         <p className="sub">Quantos dias a lista de compras cobre.</p>
+        {!owner && <p className="sub">Só o dono da casa altera.</p>}
         <Segmented<string>
           label="Período da compra" disabled={!owner}
           value={custom ? "other" : String(data.periodDays)}
@@ -136,6 +137,7 @@ function Forecast() {
       <section className="sec">
         <h2>Previsão padrão da casa</h2>
         <p className="sub">Automático usa o consumo medido quando houver, senão a dieta.</p>
+        {!owner && <p className="sub">Só o dono da casa altera.</p>}
         <Segmented<Settings["forecastSource"]>
           label="Previsão padrão da casa" disabled={!owner} value={data.forecastSource}
           onChange={(v) => void patch({ forecastSource: v }, "Previsão padrão salva")} options={SOURCES}

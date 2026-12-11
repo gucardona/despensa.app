@@ -56,7 +56,7 @@ export function Diet() {
           <ListGroup>
             {perItem.map((p) => (
               <div className="row" key={p.itemId}>
-                <span className="desc">{`${p.name} · ${formatAmount(p.measure, p.dailyRaw)} por dia${cooked.has(p.itemId) ? ", sem cozinhar" : ""}`}</span>
+                <span className="pantry-text"><span className="desc">{`${p.name} · ${formatAmount(p.measure, p.dailyRaw)} por dia${cooked.has(p.itemId) ? ", sem cozinhar" : ""}`}</span></span>
               </div>
             ))}
           </ListGroup>

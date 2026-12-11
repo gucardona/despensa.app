@@ -230,3 +230,22 @@ test("a reader sees the diet without any write control", async () => {
   expect(page.queryByRole("button", { name: "Nova refeição" })).toBeNull();
   expect(page.queryByRole("button", { name: /Feijão/ })).toBeNull();
 });
+
+test("a double tap on Salvar sends one create and one entry", async () => {
+  const f = mockFetch((url, init) => {
+    if (init.method === "POST" && url.endsWith("/items")) return { status: 201, body: item({ id: 9 }) };
+    if (init.method === "POST") return { status: 201, body: {} };
+    if (url.endsWith("/meals")) return { body: meals() };
+    if (url.includes("/catalog")) return { body: { items: [], catalog: [{ key: "arroz", name: "Arroz", category: "Mercearia", measure: "mass", unitName: "pacote", unitContent: 5000, weighed: false }] } };
+    return { body: [] };
+  });
+  const user = userEvent.setup();
+  renderApp(<Diet />);
+  await addArroz(user);
+  await user.type(screen.getByLabelText("Quantidade (g)"), "200");
+  const save = screen.getByRole("button", { name: "Salvar" });
+  await user.dblClick(save);
+  await waitFor(() => expect(writes(f).length).toBeGreaterThanOrEqual(2));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(writes(f).map((w) => w.url)).toEqual(["/api/casas/1/items", "/api/casas/1/diet"]);
+});
