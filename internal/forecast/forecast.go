@@ -41,6 +41,10 @@ const (
 // day is the length of one calendar day; dates are midnight UTC.
 const day = 24 * time.Hour
 
+// eps is the float tolerance applied before rounding days left down and amounts to buy up, so that a
+// result that is exact on paper (6 days, 1 pack) is not pushed to the next integer by float noise.
+const eps = 1e-9
+
 // Unit is one physical unit of an item, at home or finished.
 type Unit struct {
 	ID         int64     // ordering tiebreak (oldest first)
@@ -54,21 +58,21 @@ type Unit struct {
 
 // DietEntry is what the household eats of an item at one meal, in base units as eaten.
 type DietEntry struct {
-	Amount      int64
-	DaysPerWeek int
+	Amount      int64 // household total for the meal, in base units as eaten
+	DaysPerWeek int   // 1..7
 }
 
 // Input is everything Compute needs for one item.
 type Input struct {
-	Units       []Unit
-	Diet        []DietEntry
-	YieldBp     int64 // 0 = none
-	UnitContent int64
-	Weighed     bool
-	ItemSource  Source
-	CasaSource  Source
-	PeriodDays  int
-	Today       time.Time
+	Units       []Unit      // every unit of the item, at home or finished, in any order
+	Diet        []DietEntry // the item's diet entries; none = no diet rate
+	YieldBp     int64       // cooked/raw yield in basis points; 0 = none
+	UnitContent int64       // the item's default content of one unit, in base units
+	Weighed     bool        // bought loose: to buy is a weight, not a count of units
+	ItemSource  Source      // the item's source; "" = the casa's
+	CasaSource  Source      // the casa's default source
+	PeriodDays  int         // days the shopping list must cover
+	Today       time.Time   // must be a date at midnight UTC (callers truncate)
 }
 
 // Result is the forecast of one item.
@@ -111,6 +115,9 @@ func Compute(in Input) Result {
 	}
 
 	r.Used, r.Rate = chooseSource(in.ItemSource, in.CasaSource, r)
+	if r.Rate <= 0 {
+		r.Used, r.Rate = "", 0
+	}
 	r.Disagree = r.HasDiet && r.HasMeasured && r.Measures >= DisagreeMinMeasures &&
 		math.Abs(r.DietRate-r.MeasuredRate) > DisagreeRatio*math.Max(r.DietRate, r.MeasuredRate)
 
@@ -125,7 +132,7 @@ func Compute(in Input) Result {
 	if r.Used == "" {
 		return r
 	}
-	r.DaysLeft = int(math.Floor(r.Stock / r.Rate))
+	r.DaysLeft = int(math.Floor(r.Stock/r.Rate + eps))
 	r.ToBuy = toBuy(math.Max(0, r.Rate*float64(in.PeriodDays)-r.Stock), in.UnitContent, in.Weighed)
 	return r
 }
@@ -227,9 +234,8 @@ func stock(atHome []Unit, lastFinish time.Time, rate float64, today time.Time) f
 }
 
 // toBuy turns the base units needed into units to buy (packaged, rounded up) or base units rounded
-// up to WeighedStep (weighed). A tiny tolerance keeps float noise from adding a whole extra unit.
+// up to WeighedStep (weighed). eps keeps float noise from adding a whole extra unit.
 func toBuy(need float64, unitContent int64, weighed bool) int64 {
-	const eps = 1e-9
 	if need <= eps {
 		return 0
 	}

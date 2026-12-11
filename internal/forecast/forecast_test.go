@@ -239,14 +239,40 @@ func TestToBuyRoundsUp(t *testing.T) {
 	}
 }
 
-// TestToBuyCoversExactNeed: need = 1000 × 10 − 0 = 10000 = exactly 2 packs, no extra pack.
+// TestToBuyCoversExactNeed: rate 1000 × 5/7 per day over 21 days needs exactly 15000 g = 3 packs, though the
+// float product is 15000.000000000002.
 func TestToBuyCoversExactNeed(t *testing.T) {
 	t.Parallel()
 	r := Compute(Input{
-		Diet: []DietEntry{{Amount: 1000, DaysPerWeek: 7}}, UnitContent: rice, PeriodDays: 10, Today: d(0),
+		Diet: []DietEntry{{Amount: 1000, DaysPerWeek: 5}}, UnitContent: rice, PeriodDays: 21, Today: d(0),
 	})
-	if r.ToBuy != 2 {
-		t.Fatalf("buy %d, want 2", r.ToBuy)
+	if r.ToBuy != 3 {
+		t.Fatalf("buy %d, want 3", r.ToBuy)
+	}
+}
+
+// TestDaysLeftToleratesFloatNoise: rate = 2000/18 per day; the open pack started d18, so at d21
+// stock = 1000 − 3 × 2000/18 = 666.67 and days left = floor(6.0) = 6, not 5.
+func TestDaysLeftToleratesFloatNoise(t *testing.T) {
+	t.Parallel()
+	a, b := used(1, 0, 0), used(2, 0, 18)
+	a.Content, b.Content = 1000, 1000
+	open := Unit{ID: 3, Content: 1000, Origin: "purchase", AcquiredOn: d(18)}
+	r := Compute(Input{Units: []Unit{a, b, open}, UnitContent: 1000, PeriodDays: 7, Today: d(21)})
+	if r.DaysLeft != 6 {
+		t.Fatalf("days left %d, want 6 (stock %v rate %v)", r.DaysLeft, r.Stock, r.Rate)
+	}
+}
+
+// TestZeroRateIsNoForecast: a rate of 0 (diet entries with no amount) is no forecast, not a division by zero.
+func TestZeroRateIsNoForecast(t *testing.T) {
+	t.Parallel()
+	r := Compute(Input{
+		Units: []Unit{home(1, 0)}, Diet: []DietEntry{{Amount: 0, DaysPerWeek: 7}},
+		UnitContent: rice, PeriodDays: 7, Today: d(0),
+	})
+	if r.Used != "" || r.Rate != 0 || r.DaysLeft != -1 || r.ToBuy != 0 || !near(r.Stock, rice) {
+		t.Fatalf("got %+v, want used \"\" rate 0 days -1 buy 0 stock 5000", r)
 	}
 }
 
