@@ -9,9 +9,9 @@ export function formatAmount(measure: Measure, base: number): string {
   return Math.abs(base) < 1000 ? `${num.format(base)} ${small}` : `${num.format(base / 1000)} ${big}`;
 }
 
-/** The plural of a purchase unit's name: "ão" → "ões", "il" → "is", "s" after a vowel, "es" after a consonant, unchanged after "s". */
+/** The plural of a purchase unit's name: "ão" → "ões", "il" → "is", "s" after a vowel, "es" after a consonant, unchanged after "s" and for "un". */
 function plural(name: string): string {
-  if (/s$/i.test(name)) return name;
+  if (/^un$/i.test(name) || /s$/i.test(name)) return name; // "un" is an abbreviation: it does not inflect
   if (/ão$/i.test(name)) return `${name.slice(0, -2)}ões`;
   if (/il$/i.test(name)) return `${name.slice(0, -2)}is`;
   return /[aeiouáéíóúâêôãõ]$/i.test(name) ? `${name}s` : `${name}es`;

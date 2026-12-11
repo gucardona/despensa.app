@@ -56,7 +56,7 @@ export function Lista() {
       {error && <p className="error" role="alert">{error}</p>}
       {data && count === 0 && (
         <div className="empty">
-          <p>Nada para comprar nos próximos {data.periodDays} dias.</p>
+          <p>{data.periodDays === 1 ? "Nada para comprar no próximo dia." : `Nada para comprar nos próximos ${data.periodDays} dias.`}</p>
           {canEdit && <button type="button" className="btn" onClick={openAdd}>Adicionar item</button>}
         </div>
       )}
@@ -114,13 +114,19 @@ export function Lista() {
   );
 }
 
+/** "3 pacotes · 15 kg" for packaged goods, the amount for a weighed item, only the units for a count item. */
+function entryText(e: ListEntryDTO): string {
+  if (e.weighed || e.measure === "count") return quantityText(e, e.quantity);
+  return `${quantityText(e, e.quantity)} · ${formatAmount(e.measure, e.quantity * e.unitContent)}`;
+}
+
 /** Name, quantity and the forecast (or who added it) of a list row. */
 function EntryText({ entry }: { entry: ListEntryDTO }) {
   const note = entry.manual && entry.addedBy ? `adicionado por ${entry.addedBy}` : daysLeftLabel(entry.daysLeft, 1);
   return (
     <span className="pantry-text">
       <span className="desc">{entry.name}</span>
-      <span className="meta">{quantityText(entry, entry.quantity)}</span>
+      <span className="meta">{entryText(entry)}</span>
       {note && <span className="meta">{note}</span>}
     </span>
   );

@@ -18,7 +18,7 @@ export interface Purchase {
 
 /** A quantity as the toast and the list say it: units for packaged goods, the amount for a weighed lot. */
 export function quantityText(item: Pick<Buyable, "measure" | "unitName" | "weighed">, quantity: number): string {
-  if (item.weighed || (item.measure === "count" && item.unitName.toLowerCase() === "un")) return formatAmount(item.measure, quantity); // "6 un", not "6 unes"
+  if (item.weighed) return formatAmount(item.measure, quantity);
   return formatUnits(quantity, item.unitName);
 }
 

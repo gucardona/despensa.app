@@ -62,6 +62,12 @@ describe("Em casa", () => {
     expect(writes(f)[1][0]).toBe(`/api/casas/1/ops/${body.opId}/undo`);
   });
 
+  it("reads a count item with unit un as 'un', never 'unes'", async () => {
+    api([item({ name: "Banana", measure: "count", unitName: "un", unitContent: 1, unitsAtHome: 6, contentAtHome: 6 })]);
+    renderApp(<Pantry />);
+    expect(await screen.findByText("6 un")).toBeTruthy();
+  });
+
   it("calls the button Acabou for a weighed item", async () => {
     api([item({ name: "Carne moída", weighed: true, unitName: "kg", unitsAtHome: 1, contentAtHome: 1200 })]);
     renderApp(<Pantry />);

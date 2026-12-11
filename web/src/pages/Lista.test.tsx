@@ -34,7 +34,7 @@ test("shows the period, the count and the groups with their rows", async () => {
   expect(await screen.findByRole("heading", { level: 1, name: "Lista" })).toBeTruthy();
   expect(await screen.findByText("Para 7 dias · 3 itens")).toBeTruthy();
   expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["🛒 Mercearia", "🥬 Hortifruti"]);
-  expect(screen.getByText("1 pacote")).toBeTruthy();
+  expect(screen.getByText("1 pacote · 5 kg")).toBeTruthy();
   expect(screen.getByText("acaba em 2 dias")).toBeTruthy();
   expect(screen.getByText("adicionado por Bia")).toBeTruthy();
   expect(screen.getByText("6 un")).toBeTruthy();
@@ -121,6 +121,18 @@ test("empty list message names the period and offers to add", async () => {
   expect(await screen.findByText("Nada para comprar nos próximos 7 dias.")).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Adicionar item" }));
   expect(openAdd).toHaveBeenCalled();
+});
+
+test("a packaged item reads units and total content", async () => {
+  serve(list({ groups: [{ category: "Mercearia", emoji: "🛒", entries: [entry({ quantity: 3 })] }] }));
+  renderApp(<Lista />);
+  expect(await screen.findByText("3 pacotes · 15 kg")).toBeTruthy();
+});
+
+test("the empty message is singular for a one-day period", async () => {
+  serve(list({ groups: [], periodDays: 1 }));
+  renderApp(<Lista />);
+  expect(await screen.findByText("Nada para comprar no próximo dia.")).toBeTruthy();
 });
 
 test("the row body opens the buy sheet prefilled", async () => {

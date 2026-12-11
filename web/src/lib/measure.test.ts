@@ -12,6 +12,8 @@ describe("measure", () => {
   });
 
   test("formatUnits", () => {
+    expect(formatUnits(6, "un")).toBe("6 un");
+    expect(formatUnits(1, "un")).toBe("1 un");
     expect(formatUnits(1, "pacote")).toBe("1 pacote");
     expect(formatUnits(3, "pacote")).toBe("3 pacotes");
     expect(formatUnits(2, "dúzia")).toBe("2 dúzias");
