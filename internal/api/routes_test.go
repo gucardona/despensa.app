@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -51,6 +53,18 @@ var routeTable = []probe{
 	{"POST", "/api/casas/{casaID}/members", "owner", 401, 404, 403, 403, 400, [5]string{"unauthenticated", "not_found", "forbidden", "forbidden", "validation"}},
 	{"PATCH", "/api/casas/{casaID}/members/999999", "owner", 401, 404, 403, 403, 404, [5]string{"unauthenticated", "not_found", "forbidden", "forbidden", "not_found"}},
 	{"DELETE", "/api/casas/{casaID}/members/999999", "reader", 401, 404, 403, 403, 404, [5]string{"unauthenticated", "not_found", "forbidden", "forbidden", "not_found"}},
+	{"GET", "/api/casas/{casaID}/catalog", "reader", 401, 404, 200, 200, 200, [5]string{"unauthenticated", "not_found", "", "", ""}},
+	{"GET", "/api/casas/{casaID}/items", "reader", 401, 404, 200, 200, 200, [5]string{"unauthenticated", "not_found", "", "", ""}},
+	{"POST", "/api/casas/{casaID}/items", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"GET", "/api/casas/{casaID}/items/999999", "reader", 401, 404, 404, 404, 404, [5]string{"unauthenticated", "not_found", "not_found", "not_found", "not_found"}},
+	{"PATCH", "/api/casas/{casaID}/items/999999", "editor", 401, 404, 403, 404, 404, [5]string{"unauthenticated", "not_found", "forbidden", "not_found", "not_found"}},
+	{"DELETE", "/api/casas/{casaID}/items/999999", "editor", 401, 404, 403, 404, 404, [5]string{"unauthenticated", "not_found", "forbidden", "not_found", "not_found"}},
+	{"POST", "/api/casas/{casaID}/items/999999/purchase", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"POST", "/api/casas/{casaID}/items/999999/finish", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"PUT", "/api/casas/{casaID}/items/999999/stock", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"POST", "/api/casas/{casaID}/list", "editor", 401, 404, 403, 400, 400, [5]string{"unauthenticated", "not_found", "forbidden", "validation", "validation"}},
+	{"POST", "/api/casas/{casaID}/ops", "editor", 401, 404, 403, 200, 200, [5]string{"unauthenticated", "not_found", "forbidden", "", ""}},
+	{"POST", "/api/casas/{casaID}/ops/op-missing-1/undo", "editor", 401, 404, 403, 404, 404, [5]string{"unauthenticated", "not_found", "forbidden", "not_found", "not_found"}},
 	{"GET", "/healthz", "public", 200, 200, 200, 200, 200, [5]string{"", "", "", "", ""}},
 	{"GET", "/api/nope", "public", 404, 404, 404, 404, 404, [5]string{"not_found", "not_found", "not_found", "not_found", "not_found"}},
 	{"GET", "/", "public", 200, 200, 200, 200, 200, [5]string{"", "", "", "", ""}},
@@ -242,5 +256,76 @@ func TestMiddleware(t *testing.T) {
 	_ = res.Body.Close()
 	if res.StatusCode != 403 || errCode(raw) != "forbidden" {
 		t.Errorf("cross-site POST: %d %q, want 403 forbidden", res.StatusCode, errCode(raw))
+	}
+}
+
+// handleCall matches a mux.Handle or mux.HandleFunc call and captures its pattern expression, made of
+// string literals and the name base joined with +.
+var handleCall = regexp.MustCompile(`mux\.Handle(?:Func)?\(((?:"[^"]*"|base)(?:\s*\+\s*(?:"[^"]*"|base))*)`)
+
+// baseConst matches the const base = "..." a routes file may build its patterns from.
+var baseConst = regexp.MustCompile(`const base = "([^"]*)"`)
+
+// registeredPatterns reads the method patterns ("GET /api/...") registered in server.go and every
+// */routes.go, since http.ServeMux cannot list them.
+func registeredPatterns(t *testing.T) []string {
+	t.Helper()
+	files, err := filepath.Glob("*/routes.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var patterns []string
+	for _, f := range append(files, "server.go") {
+		src, err := os.ReadFile(f) //nolint:gosec // f comes from a glob over this package's own source files
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := ""
+		if m := baseConst.FindSubmatch(src); m != nil {
+			base = string(m[1])
+		}
+		for _, m := range handleCall.FindAllSubmatch(src, -1) {
+			var b strings.Builder
+			for _, part := range strings.Split(string(m[1]), "+") {
+				part = strings.TrimSpace(part)
+				if part == "base" {
+					b.WriteString(base)
+				} else {
+					b.WriteString(strings.Trim(part, `"`))
+				}
+			}
+			if p := b.String(); strings.Contains(p, " ") { // method patterns only; the catch-alls have rows of their own
+				patterns = append(patterns, p)
+			}
+		}
+	}
+	return patterns
+}
+
+// TestEveryRouteHasARow fails when a registered route has no row in routeTable.
+func TestEveryRouteHasARow(t *testing.T) {
+	t.Parallel()
+	patterns := registeredPatterns(t)
+	if len(patterns) < 25 {
+		t.Fatalf("found only %d patterns; the parser missed registrations: %q", len(patterns), patterns)
+	}
+	wildcard := regexp.MustCompile(`\{[^}]+\}`)
+	for _, p := range patterns {
+		literal := wildcard.Split(p, -1)
+		for i := range literal {
+			literal[i] = regexp.QuoteMeta(literal[i])
+		}
+		re := regexp.MustCompile("^" + strings.Join(literal, "[^/]+") + "$")
+		found := false
+		for _, tt := range routeTable {
+			path, _, _ := strings.Cut(tt.path, "?")
+			if re.MatchString(tt.method + " " + path) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("route %q has no row in routeTable", p)
+		}
 	}
 }

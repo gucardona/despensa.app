@@ -1,6 +1,7 @@
 package pantry
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -112,7 +113,7 @@ func validateOp(op *Op, today string) error {
 	switch op.Kind {
 	case kindPurchase:
 		if op.Content != nil && (*op.Content <= 0 || *op.Content > maxContent) {
-			fe.Add("content", "deve ser maior que zero")
+			fe.Add("content", "de 1 a 1.000.000")
 		}
 	case kindStock:
 		switch {
@@ -334,7 +335,7 @@ func (s *Handler) undoOpRoute(w http.ResponseWriter, r *http.Request) error {
 // result per op. One bad op is a rejected result in its slot; the others still apply.
 func (s *Handler) applyOps(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		Ops []Op `json:"ops"`
+		Ops []json.RawMessage `json:"ops"`
 	}
 	if err := httpx.Decode(w, r, &in); err != nil {
 		return err
@@ -345,7 +346,12 @@ func (s *Handler) applyOps(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	casaID, userID := httpx.CasaIDFrom(ctx), httpx.UserIDFrom(ctx)
 	results := make([]OpResult, 0, len(in.Ops))
-	for _, op := range in.Ops {
+	for _, raw := range in.Ops {
+		op, ok := decodeOp(raw)
+		if !ok {
+			results = append(results, OpResult{OpID: op.OpID, Status: statusRejected, Message: "JSON inválido"})
+			continue
+		}
 		res, err := s.applyOp(ctx, casaID, userID, op)
 		var ae *httpx.APIError
 		if err != nil && !errors.As(err, &ae) {
@@ -355,4 +361,20 @@ func (s *Handler) applyOps(w http.ResponseWriter, r *http.Request) error {
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"results": results})
 	return nil
+}
+
+// decodeOp decodes one op of a batch strictly (no unknown fields, right types). When that fails it reports
+// false with the op id alone, if the element has a readable one.
+func decodeOp(raw json.RawMessage) (Op, bool) {
+	var op Op
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&op); err != nil {
+		var id struct {
+			OpID string `json:"opId"`
+		}
+		_ = json.Unmarshal(raw, &id)
+		return Op{OpID: id.OpID}, false
+	}
+	return op, true
 }

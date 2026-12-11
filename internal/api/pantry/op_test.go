@@ -444,10 +444,19 @@ func TestUndoEachKind(t *testing.T) {
 	if res := undo(t, ana, opID(7), opID(15)); res.Status != "applied" || len(units(t, app, feijao.ID)) != before {
 		t.Fatalf("second undo: %+v", res)
 	}
-	first := undo(t, ana, opID(11), opID(16))
-	if again := undo(t, ana, opID(11), opID(16)); !reflect.DeepEqual(first, again) {
+	purchase(t, ana, arroz.ID, opID(16), "2026-12-10", 2)
+	first := undo(t, ana, opID(16), opID(19))
+	if first.Status != "applied" || len(first.UnitIDs) != 2 || len(units(t, app, arroz.ID)) != 0 {
+		t.Fatalf("undo of a fresh purchase: %+v", first)
+	}
+	purchase(t, ana, arroz.ID, opID(20), "2026-12-10", 1) // a unit the replay must not touch
+	if again := undo(t, ana, opID(16), opID(19)); !reflect.DeepEqual(first, again) {
 		t.Fatalf("replayed undo %+v, first %+v", again, first)
 	}
+	if n := len(units(t, app, arroz.ID)); n != 1 {
+		t.Fatalf("%d units after the replayed undo, want 1", n)
+	}
+	undo(t, ana, opID(20), opID(21))
 
 	// an unknown target is a 404 and records nothing
 	var e errBody
@@ -622,12 +631,25 @@ func TestOpIDsAreScopedToCasa(t *testing.T) {
 	if res.Status != "applied" || len(units(t, app, anaArroz.ID)) != 1 || len(units(t, app, biaArroz.ID)) != 2 {
 		t.Fatalf("bia: %+v", res)
 	}
-	// an item of another casa is not found, and an undo cannot reach another casa's op
+	// an item of another casa is not found
 	var e errBody
 	bia.Do("POST", bia.CPath("/items/%d/finish", anaArroz.ID), map[string]any{"opId": opID(2), "occurredOn": "2026-12-10"}, 404, &e)
-	ana.Do("POST", "/api/casas/"+apitest.Itoa(bia.CasaID)+"/ops/"+opID(1)+"/undo", map[string]any{"opId": opID(3)}, 404, &e)
-	if len(units(t, app, biaArroz.ID)) != 2 {
-		t.Fatal("Ana undid Bia's purchase")
+
+	// Ana undoing the shared op id in her casa leaves Bia's units, made by the same op id, alone
+	if res := undo(t, ana, opID(1), opID(3)); res.Status != "applied" || len(res.UnitIDs) != 1 {
+		t.Fatalf("ana's undo: %+v", res)
+	}
+	if n := len(units(t, app, anaArroz.ID)); n != 0 {
+		t.Fatalf("%d of Ana's units left", n)
+	}
+	if n := len(units(t, app, biaArroz.ID)); n != 2 {
+		t.Fatalf("Bia has %d units, want 2: Ana's undo reached her casa", n)
+	}
+	if n := count(t, app, `SELECT COUNT(*) FROM purchases WHERE casa_id = ?`, bia.CasaID); n != 1 {
+		t.Fatalf("Bia's trip is gone (%d)", n)
+	}
+	if n := count(t, app, `SELECT COUNT(*) FROM ops WHERE casa_id = ? AND undone_at IS NOT NULL`, bia.CasaID); n != 0 {
+		t.Fatal("Bia's op was marked undone")
 	}
 }
 
@@ -663,6 +685,63 @@ func TestOpsNotifyTheCasaOncePerChange(t *testing.T) {
 	expectEvent(t, stream, true)
 	purchase(t, ana, arroz.ID, opID(1), "2026-12-10", 1) // replay: nothing changed
 	expectEvent(t, stream, false)
+	ana.Do("POST", ana.CPath("/items/%d/purchase", arroz.ID), // rejected: nothing changed
+		map[string]any{"opId": opID(2), "occurredOn": "2026-12-10", "quantity": 0}, 400, nil)
+	expectEvent(t, stream, false)
+}
+
+func TestBatchRejectsMalformedOpInItsSlot(t *testing.T) {
+	app, ana := opApp(t)
+	arroz := apitest.NewItem(t, ana, "arroz-branco")
+	var out struct {
+		Results []pantry.OpResult `json:"results"`
+	}
+	ana.Do("POST", ana.CPath("/ops"), map[string]any{"ops": []any{
+		map[string]any{"opId": opID(1), "kind": "purchase", "itemId": arroz.ID, "occurredOn": "2026-12-10", "quantity": 1},
+		map[string]any{"opId": opID(2), "kind": "stock", "itemId": arroz.ID, "occurredOn": "2026-12-10", "units": 3, "color": "red"},
+		map[string]any{"opId": opID(3), "kind": "stock", "itemId": arroz.ID, "occurredOn": "2026-12-10", "units": "3"},
+		"not an op",
+		map[string]any{"opId": opID(5), "kind": "purchase", "itemId": arroz.ID, "occurredOn": "2026-12-10", "quantity": 1},
+	}}, 200, &out)
+	want := []pantry.OpResult{
+		{OpID: opID(1), Status: "applied"},
+		{OpID: opID(2), Status: "rejected", Message: "JSON inválido"},
+		{OpID: opID(3), Status: "rejected", Message: "JSON inválido"},
+		{OpID: "", Status: "rejected", Message: "JSON inválido"},
+		{OpID: opID(5), Status: "applied"},
+	}
+	if len(out.Results) != len(want) {
+		t.Fatalf("results: %+v", out.Results)
+	}
+	for i, w := range want {
+		r := out.Results[i]
+		if r.OpID != w.OpID || r.Status != w.Status || r.Message != w.Message {
+			t.Fatalf("result %d: %+v, want %+v", i, r, w)
+		}
+	}
+	if n := len(units(t, app, arroz.ID)); n != 2 {
+		t.Fatalf("%d units, want 2 (the malformed stock ops must not apply)", n)
+	}
+	if n := count(t, app, `SELECT COUNT(*) FROM ops`); n != 2 {
+		t.Fatalf("%d ops stored, want 2", n)
+	}
+	// the body itself still has to be a JSON object
+	if s := ana.Status("POST", ana.CPath("/ops"), []any{}); s != 400 {
+		t.Fatalf("array body: %d", s)
+	}
+}
+
+func TestContentRange(t *testing.T) {
+	_, ana := opApp(t)
+	tomate := apitest.NewItem(t, ana, "tomate")
+	for _, give := range []int64{0, 1_000_001} {
+		var e errBody
+		ana.Do("POST", ana.CPath("/items/%d/purchase", tomate.ID),
+			map[string]any{"opId": opID(1), "occurredOn": "2026-12-10", "content": give}, 400, &e)
+		if e.Error.Fields["content"] != "de 1 a 1.000.000" {
+			t.Fatalf("content %d: %+v", give, e.Error)
+		}
+	}
 }
 
 // expectEvent waits briefly for a change notice on the stream and fails unless want matches whether one came.
