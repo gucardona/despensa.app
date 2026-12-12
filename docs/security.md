@@ -43,7 +43,7 @@ To report a vulnerability, use GitHub's private reporting (Security > Report a v
 
 - Ops that could not be sent wait in `localStorage` under `despensa:outbox:<userId>`, and cached answers under `despensa:cache:v1:<userId>:...`. Both are keyed by user, so a second person on the same phone never sends the first one's queue or sees their data.
 - Signing out wipes the user's cached answers and forgets them as the last user. Their outbox stays, so a tick made at the market is not lost, and is sent only when that same user signs in again. If the session has expired, the flush stops and keeps the queue.
-- localStorage is readable by any script on the origin. The CSP blocks inline and third-party scripts, but an XSS bug would expose the cache and the queue. The cache holds item names, quantities and the list, with no password, token or e-mail; the session cookie is `HttpOnly` and out of reach.
+- localStorage is readable by any script on the origin. The CSP blocks inline and third-party scripts, but an XSS bug would expose the cache and the queue. The cache holds item names, quantities, the list and the diet, and also the signed-in user (`me`) and the casa's members, with their names and e-mails. It holds no password or token; the session cookie is `HttpOnly` and out of reach.
 - A queued op is only a request. The server still validates it, applies the role check and ignores a duplicate `opId`, so editing the queue by hand gives no more than the same person could do through the API.
 
 **Service worker** (`web/public/sw.js`)

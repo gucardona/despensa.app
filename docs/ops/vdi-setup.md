@@ -71,13 +71,13 @@ Minimum permission for the deploy user to restart only this service, in `/etc/su
 deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart despensa@production
 ```
 
-The unit is already hardened: the app only writes to `/var/lib/despensa/production`, has no root capabilities, only opens IPv4/IPv6 and local network sockets, and can only make the common system calls of services. None of this gets in the way of what it does: serving HTTP, reading and writing SQLite and calling external APIs over HTTPS.
+The unit is already hardened: the app only writes to `/var/lib/despensa/production`, has no root capabilities, only opens IPv4/IPv6 and local network sockets, and can only make the common system calls of services. None of this gets in the way of what it does: serving HTTP and reading and writing SQLite. It calls no external service.
 
 If the service does not start, `journalctl -u despensa@production -n 50 --no-pager` shows the reason. The CI deploy only swaps the binary; **the unit and the permissions are not updated automatically**, so after a change to `deploy/despensa@.service`, run `install -m 644 deploy/despensa@.service /etc/systemd/system/`, `systemctl daemon-reload` and `systemctl restart despensa@production`, then `curl -fsS http://127.0.0.1:8002/healthz; echo`.
 
 ## 4. HTTPS (Caddy)
 
-The block that already exists on the VDI does not change: Caddy forwards `text/event-stream` without buffering, so SSE works.
+Add this block for despensa to the Caddyfile on the VDI and reload Caddy (`systemctl reload caddy`). Caddy forwards `text/event-stream` without buffering, so SSE works with no extra settings.
 
 ```
 despensa.<domain> {
