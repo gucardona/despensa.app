@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api } from "../../api/client";
+import { ApiError, api } from "../../api/client";
 import { useItem } from "../../api/queries";
-import type { ForecastDTO, ItemDetailDTO, ItemDTO, UnitDTO } from "../../api/types";
+import type { ForecastDTO, ItemDTO, ItemView, UnitDTO } from "../../api/types";
 import { useApp } from "../../app/context";
 import { useAction } from "../../hooks/useAction";
 import { formatDay } from "../../lib/dates";
@@ -15,10 +15,11 @@ type Source = "default" | "auto" | "consumption" | "diet";
 
 /** The content of the item sheet: forecasts, stock, history and the item's own settings. */
 export function ItemSheet({ itemId, onClose }: { itemId: number; onClose: () => void }) {
-  const { data: item, isError } = useItem(useApp().casa.id, itemId);
+  const { data: item, isError, error, isFetching } = useItem(useApp().casa.id, itemId);
   const [view, setView] = useState<"detail" | "stock">("detail");
 
-  if (isError)
+  // offline the cached copy is enough; a 404 means the item is gone even if a list still had it
+  if (isError && (!item || (error instanceof ApiError && error.status === 404)))
     return (
       <div>
         <p className="error" role="alert">Item não encontrado</p>
@@ -27,12 +28,12 @@ export function ItemSheet({ itemId, onClose }: { itemId: number; onClose: () => 
     );
   if (!item) return <p className="meta" role="status">Carregando…</p>;
   if (view === "stock") return <StockSheet item={item} onBack={() => setView("detail")} onDone={() => setView("detail")} />;
-  return <Detail item={item} onClose={onClose} onStock={() => setView("stock")} />;
+  return <Detail item={item} loading={isFetching} onClose={onClose} onStock={() => setView("stock")} />;
 }
 
 const rate = (item: ItemDTO, r: number | null, none: string, lead: string) => (r === null ? none : `${lead} ${formatAmount(item.measure, r)} por dia`);
 
-function Detail({ item, onClose, onStock }: { item: ItemDetailDTO; onClose: () => void; onStock: () => void }) {
+function Detail({ item, loading, onClose, onStock }: { item: ItemView; loading: boolean; onClose: () => void; onStock: () => void }) {
   const { casa, canEdit } = useApp();
   const ops = useItemOps();
   const save = useAction();
@@ -46,7 +47,7 @@ function Detail({ item, onClose, onStock }: { item: ItemDetailDTO; onClose: () =
   return (
     <div>
       <div className="sheet-head">
-        <h2 className="sheet-title" ref={heading} tabIndex={-1}>{item.name}</h2>
+        <h2 className="sheet-title" ref={heading} tabIndex={-1} data-autofocus>{item.name}</h2>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Fechar">✕</button>
       </div>
       <p className="meta">{itemLine(item)}</p>
@@ -81,7 +82,13 @@ function Detail({ item, onClose, onStock }: { item: ItemDetailDTO; onClose: () =
       )}
 
       <p className="sheet-sub">Histórico</p>
-      {item.history.length === 0 ? <p className="meta">Nenhuma unidade ainda.</p> : <ul className="history">{item.history.map((u) => <li key={u.id}>{unitText(item, u)}</li>)}</ul>}
+      {item.history === null ? (
+        <p className="meta">{loading ? "Carregando…" : "Histórico indisponível sem conexão."}</p>
+      ) : item.history.length === 0 ? (
+        <p className="meta">Nenhuma unidade ainda.</p>
+      ) : (
+        <ul className="history">{item.history.map((u) => <li key={u.id}>{unitText(item, u)}</li>)}</ul>
+      )}
 
       {canEdit && <Settings item={item} />}
 
@@ -90,7 +97,7 @@ function Detail({ item, onClose, onStock }: { item: ItemDetailDTO; onClose: () =
           <button type="button" className="btn ghost full" onClick={() => void save.run(() => api.patch(path, { archived: !item.archived })).then((ok) => ok && onClose())}>
             {item.archived ? "Restaurar" : "Arquivar"}
           </button>
-          {item.history.length === 0 && (
+          {item.history?.length === 0 && (
             <ConfirmButton
               label="Excluir item"
               confirmLabel="Confirmar exclusão"

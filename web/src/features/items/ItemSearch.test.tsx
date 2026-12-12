@@ -2,7 +2,8 @@ import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CatalogEntry, ItemDTO } from "../../api/types";
-import { mockFetch, renderApp } from "../../test/fixtures";
+import { QueryClient } from "@tanstack/react-query";
+import { appCtx, mockFetch, renderApp } from "../../test/fixtures";
 import { ItemSearch } from "./ItemSearch";
 
 const item = (over: Partial<ItemDTO>): ItemDTO => ({
@@ -82,4 +83,35 @@ test("ItemSearch ignores Enter and offers no create row until the answer for the
   await screen.findByRole("option", { name: /Arroz/ });
   await userEvent.keyboard("{Enter}");
   expect(onPick).toHaveBeenCalledWith({ item: expect.objectContaining({ id: 7 }) });
+});
+
+/** A query client that has the casa's items from an earlier visit. */
+function withItems() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(["casa", 1, "items", "all"], [item({}), item({ id: 8, name: "Feijão" })]);
+  return qc;
+}
+
+test("ItemSearch offline searches the cached casa items and says so", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  mockFetch(() => { throw new TypeError("Failed to fetch"); });
+  const onPick = vi.fn();
+  renderApp(<ItemSearch casaId={1} onPick={onPick} />, appCtx(), "/", withItems());
+  await userEvent.type(screen.getByRole("combobox", { name: "Buscar item" }), "arr");
+  expect(await screen.findByRole("option", { name: /Arroz/ })).toBeTruthy();
+  expect(screen.getAllByRole("option")).toHaveLength(1); // no Feijão, and no "Criar": creating needs the server
+  expect(screen.getByText(/Sem conexão/)).toBeTruthy();
+  expect(screen.queryByText("Buscando…")).toBeNull();
+  await userEvent.click(screen.getByRole("option", { name: /Arroz/ }));
+  expect(onPick).toHaveBeenCalledWith({ item: expect.objectContaining({ id: 7 }) });
+  vi.restoreAllMocks();
+});
+
+test("ItemSearch falls back to the cached items when the search fails", async () => {
+  mockFetch({ status: 500, body: { error: { code: "internal", message: "Erro" } } });
+  renderApp(<ItemSearch casaId={1} onPick={vi.fn()} />, appCtx(), "/", withItems());
+  await userEvent.type(screen.getByRole("combobox", { name: "Buscar item" }), "fei");
+  expect(await screen.findByRole("option", { name: /Feijão/ })).toBeTruthy();
+  expect(screen.getByText(/Sem conexão/)).toBeTruthy();
+  expect(screen.queryByText("Buscando…")).toBeNull();
 });

@@ -372,6 +372,9 @@ test("offline ticks are sent once", async ({ page, context }) => {
   await expect(lista(page)).toBeVisible();
   const list = await (await page.request.get(`${base}/list`)).json();
   expect(list.boughtToday).toHaveLength(2);
+  // one unit each at home: a purchase applied twice would show 2
+  const items: { name: string; unitsAtHome: number }[] = await (await page.request.get(`${base}/items`)).json();
+  expect(Object.fromEntries(items.map((i) => [i.name, i.unitsAtHome]))).toEqual({ Feijão: 1, Café: 1 });
 });
 
 test("offline: a new page opens the app from the service worker", async ({ page, context }) => {
@@ -386,4 +389,61 @@ test("offline: a new page opens the app from the service worker", async ({ page,
   await expect(fresh.getByRole("heading", { level: 1, name: "Lista" })).toBeVisible();
   await expect(fresh.getByText(/Sem conexão/)).toBeVisible();
   await context.setOffline(false);
+});
+
+test("offline: Acabou um, the item sheet's stock and the + search of a cached item", async ({ page, context }) => {
+  await signUpAndEnter(page, "Paula");
+  const me = await (await page.request.get("/api/me")).json();
+  const base = `/api/casas/${me.casas[0].id}`;
+  const made = await page.request.post(`${base}/items`, { data: { name: "Farinha", category: "Mercearia", measure: "count", unitName: "un", unitContent: 1 } });
+  const { id } = await made.json();
+  const bought = await page.request.post(`${base}/items/${id}/purchase`, { data: { opId: `e2e-farinha-${Date.now()}`, occurredOn: today(), quantity: 2 } });
+  expect(bought.ok()).toBeTruthy();
+
+  // Em casa online once (its answer is kept), under the worker's control
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  const nav = page.getByRole("navigation", { name: "Navegação" });
+  await nav.getByRole("link", { name: "Em casa" }).click();
+  const row = page.locator(".pantry-row", { hasText: "Farinha" });
+  await expect(row).toContainText("2 un");
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Em casa" })).toBeVisible();
+
+  // Acabou um: 2 → 1
+  await row.getByRole("button", { name: "Acabou um: Farinha" }).click();
+  await expect(page.getByText("1 alteração para enviar")).toBeVisible();
+
+  // the item sheet opens from the cache; stock 1 → 3
+  await row.getByRole("button", { name: /^Farinha/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Item" });
+  await expect(sheet.getByRole("heading", { name: "Farinha" })).toBeVisible();
+  await expect(sheet.getByText("Item não encontrado")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Ajustar estoque" }).click();
+  await sheet.getByRole("button", { name: "Uma unidade a mais" }).click();
+  await sheet.getByRole("button", { name: "Uma unidade a mais" }).click();
+  await sheet.getByRole("button", { name: "Salvar estoque" }).click();
+  await sheet.getByRole("button", { name: "Fechar" }).click();
+  await expect(page.getByText("2 alterações para enviar")).toBeVisible();
+
+  // + finds the cached item without the server, and buys one more: 3 → 4
+  await openComprei(page);
+  const comprei = page.getByRole("dialog", { name: "Comprei" });
+  await comprei.getByRole("combobox", { name: "Buscar item" }).fill("fari");
+  await expect(comprei.getByText(/Sem conexão/)).toBeVisible();
+  await comprei.getByRole("option", { name: /^Farinha/ }).click();
+  await comprei.getByRole("button", { name: "Comprei", exact: true }).click();
+  await expect(page.getByText("3 alterações para enviar")).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByText(/alterações? para enviar/)).toBeHidden({ timeout: 45_000 });
+  await expect.poll(async () => {
+    const items: { name: string; unitsAtHome: number }[] = await (await page.request.get(`${base}/items`)).json();
+    return items.find((i) => i.name === "Farinha")?.unitsAtHome;
+  }).toBe(4);
 });

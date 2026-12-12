@@ -1,10 +1,10 @@
-import { keepPreviousData, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect } from "react";
 import { browserStorage, lastUser, loadQuery, rememberUser, saveQuery } from "../lib/cache";
 import { fold } from "../lib/fold";
 import { useDebounced } from "../lib/useDebounced";
 import { api } from "./client";
-import type { CatalogSearch, ItemDetailDTO, ItemDTO, ListDTO, Me, Member, MealsDTO, Settings } from "./types";
+import type { CatalogSearch, ItemDetailDTO, ItemDTO, ItemView, ListDTO, Me, Member, MealsDTO, Settings } from "./types";
 
 // Every data key of a casa starts with ["casa", id], so a single invalidation refreshes everything.
 // Key shapes (what the cache and the outbox of Task 13 invalidate):
@@ -76,9 +76,30 @@ export const useItems = (id: number, archived = false) => {
   });
 };
 
-/** One item with its unit history. */
-export const useItem = (id: number, itemId: number) =>
-  useQuery({ queryKey: c(id, "items", "detail", itemId), queryFn: () => api.get<ItemDetailDTO>(`/casas/${id}/items/${itemId}`), enabled: id > 0 && itemId > 0 });
+/** The cached copy of an item from the casa's item lists, with when that list was fetched. */
+function listedItem(qc: QueryClient, id: number, itemId: number): { item: ItemDTO; at: number } | null {
+  for (const which of ["all", "active"]) {
+    const key = c(id, "items", which);
+    const item = qc.getQueryData<ItemDTO[]>(key)?.find((i) => i.id === itemId);
+    if (item) return { item, at: qc.getQueryState(key)?.dataUpdatedAt ?? 0 };
+  }
+  return null;
+}
+
+/** One item with its unit history. Until the detail arrives (or when there is no signal) it starts from the item lists' copy, history null. */
+export const useItem = (id: number, itemId: number) => {
+  const qc = useQueryClient();
+  return useQuery<ItemView>({
+    queryKey: c(id, "items", "detail", itemId),
+    queryFn: () => api.get<ItemDetailDTO>(`/casas/${id}/items/${itemId}`),
+    enabled: id > 0 && itemId > 0,
+    initialData: () => {
+      const listed = listedItem(qc, id, itemId);
+      return listed ? { ...listed.item, history: null } : undefined;
+    },
+    initialDataUpdatedAt: () => listedItem(qc, id, itemId)?.at,
+  });
+};
 
 /** The shopping list for the casa's period, with what was bought today. */
 export const useList = (id: number) =>
@@ -102,7 +123,14 @@ export function useCatalogSearch(id: number, q: string) {
     enabled: id > 0 && key !== "",
     placeholderData: keepPreviousData,
   });
-  return { ...query, current: key !== "" && key === fold(q) && !query.isPlaceholderData && query.data !== undefined };
+  const qc = useQueryClient();
+  // no answer coming (offline, or the search failed): search the casa's items already in the cache
+  const offline = key !== "" && key === fold(q) && (query.isError || query.fetchStatus === "paused") && !(query.data && !query.isPlaceholderData);
+  if (offline) {
+    const items = (qc.getQueryData<ItemDTO[]>(c(id, "items", "all")) ?? qc.getQueryData<ItemDTO[]>(c(id, "items", "active")) ?? []).filter((i) => fold(i.name).includes(key));
+    return { ...query, data: { items, catalog: [] } as CatalogSearch, current: true, offline: true };
+  }
+  return { ...query, current: key !== "" && key === fold(q) && !query.isPlaceholderData && query.data !== undefined, offline: false };
 }
 
 /** Refreshes the active casa's data (and `me`, which carries the casas' name and role). */

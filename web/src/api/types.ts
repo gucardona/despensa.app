@@ -74,6 +74,9 @@ export interface ItemDetailDTO extends ItemDTO {
   history: UnitDTO[];
 }
 
+/** An item as its sheet shows it: the detail, or only the list's copy (offline), whose history is null because it is not known. */
+export type ItemView = ItemDTO & { history: UnitDTO[] | null };
+
 /** A generic item of the built-in catalog. */
 export interface CatalogEntry {
   key: string;

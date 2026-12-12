@@ -1,9 +1,11 @@
+import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ItemDetailDTO, ItemDTO } from "../api/types";
 import { appCtx, bodyOf, mockFetch, opsReply, renderApp, sentOps } from "../test/fixtures";
 import { Outbox } from "../lib/outbox";
+import { ItemSheet } from "../features/items/ItemSheet";
 import { Pantry } from "./Pantry";
 
 const forecast = { dietRate: null, measuredRate: null, measures: 0, used: "" as const, daysLeft: null, toBuy: 0, disagree: false };
@@ -303,6 +305,34 @@ describe("item detail", () => {
     expect(await screen.findByText("Item não encontrado")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Fechar" }));
     expect(screen.queryByText("Item não encontrado")).toBeNull();
+  });
+
+  it("without signal the sheet opens from the cached list, history aside, and adjusts the stock", async () => {
+    let offline = false;
+    mockFetch((url, init) => {
+      if (offline) throw new TypeError("Failed to fetch");
+      if (init.method === "POST") return opsReply(init);
+      return { body: /\/items\/1$/.test(url) ? detail(arroz) : [arroz] };
+    });
+    const user = userEvent.setup();
+    renderApp(<Pantry />);
+    const row = await screen.findByRole("button", { name: /^Arroz/ });
+    offline = true;
+    await user.click(row);
+    expect(await screen.findByRole("heading", { name: "Arroz" })).toBeTruthy();
+    expect(await screen.findByText("Histórico indisponível sem conexão.")).toBeTruthy();
+    expect(screen.queryByText("Item não encontrado")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Ajustar estoque" }));
+    await user.click(screen.getByRole("button", { name: "Uma unidade a mais" }));
+    await user.click(screen.getByRole("button", { name: "Salvar estoque" }));
+    await waitFor(() => expect(new Outbox(localStorage, 1).pending()).toMatchObject([{ kind: "stock", itemId: 1, units: 3 }]));
+  });
+
+  it("an item neither cached nor reachable is not found", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    mockFetch(() => { throw new TypeError("Failed to fetch"); });
+    renderApp(<ItemSheet itemId={1} onClose={vi.fn()} />, appCtx(), "/", qc);
+    expect(await screen.findByText("Item não encontrado")).toBeTruthy();
   });
 
   it("lists the history of the units", async () => {
