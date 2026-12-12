@@ -22,9 +22,6 @@ button { cursor: pointer; }
 
 /* ---------- overview ---------- */
 
-.forecast { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
-.forecast b { color: var(--ink); font-weight: 600; }
-
 .sec { margin-top: 36px; }
 .sec h2 { font: 600 16px/1.2 var(--ui); margin: 0 0 4px; }
 .sec .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
@@ -40,7 +37,6 @@ button { cursor: pointer; }
 .chip { flex: none; border: 1px solid var(--line); background: none; border-radius: 999px; padding: 7px 14px; color: var(--muted); font-size: 14px; }
 .search { width: 100%; border: 1px solid var(--line); background: var(--surface); border-radius: 12px; padding: 11px 14px; margin: 4px 0 14px; }
 .search::placeholder { color: var(--muted); }
-.day { margin-top: 22px; }
 
 .row { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; min-height: 56px; padding: 8px 0; border-top: 1px solid var(--line); width: 100%; background: none; border-inline: 0; border-bottom: 0; text-align: left; }
 .row .emoji { font-size: 20px; text-align: center; }
@@ -226,21 +222,13 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .list-row:is(:focus-visible, :has(input:focus-visible)), .list-row:is(:focus-visible, :has(input:focus-visible)) + .list-row { border-top-color: transparent; }
 .field-row:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--accent); }
 .list-row .lr-value { overflow-wrap: anywhere; }
-/* ---------- Divisão ---------- */
-.big { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 
-.list-row .plus { color: var(--income); }
 .sec > .btn.ghost { margin-top: 12px; }
 
 .auth-field .field-row { margin-bottom: 4px; }
 .auth-field .error { margin: 0 4px 8px; }
 .settings-detail.default { display: none; }
 @media (min-width: 900px) { .settings-detail.default { display: block; } }
-
-/* ---------- Chat do assistente ---------- */
-/* fills the screen so the composer sits at the bottom even before the first message */
-
-/* stays above the floating tab bar (58px + 16px from the edge) and, with it, above the on-screen keyboard */
 
 /* a focused transaction row: the same rounded ring as a list row, and the dividers touching it hidden */
 .row:focus-visible { outline-offset: 4px; border-radius: var(--radius-control); }
@@ -250,8 +238,6 @@ dialog.sheet[open] { animation: rise 0.18s ease-out; }
 .casa-btn, .chip, .avatar { position: relative; }
 .casa-btn::after, .chip::after { content: ""; position: absolute; inset: -8px 0; }
 .avatar::after { content: ""; position: absolute; inset: -4px; border-radius: 999px; }
-
-/* read by screen readers, not shown */
 
 /* ---------- toast: one short message after an action ---------- */
 /* on a phone it sits above the floating tab bar (16px + 58px), clear of the + button */
