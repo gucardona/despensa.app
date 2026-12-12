@@ -30,7 +30,7 @@ export function Diet() {
       <PageBar />
       <h1 className="page-title">Dieta</h1>
       {isPending && <p className="meta" role="status">Carregando…</p>}
-      {isError && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
+      {isError && !data && <p className="error" role="alert">Sem conexão. Tente de novo.</p>}
       {empty && <div className="empty"><p>O que vocês comem em cada refeição, para calcular quanto comprar.</p></div>}
       {meals.map((m) => (
         <section className="sec" key={m.id}>

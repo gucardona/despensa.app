@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
@@ -49,6 +50,16 @@ test("shows a section per meal with amounts and days", async () => {
   expect(screen.getByText("200 g")).toBeTruthy();
   expect(screen.getByText("todos os dias")).toBeTruthy();
   expect(screen.getByText("5 dias por semana")).toBeTruthy();
+});
+
+test("offline the cached diet shows without an error over it", async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  qc.setQueryData(["casa", 1, "meals"], meals(), { updatedAt: 1000 });
+  mockFetch(() => { throw new TypeError("Failed to fetch"); });
+  renderApp(<Diet />, appCtx(), "/", qc);
+  expect(screen.getByRole("heading", { level: 2, name: "Almoço" })).toBeTruthy();
+  await waitFor(() => expect(qc.getQueryState(["casa", 1, "meals"])?.status).toBe("error"));
+  expect(screen.queryByText("Sem conexão. Tente de novo.")).toBeNull();
 });
 
 test("diet footer shows raw daily amount", async () => {
