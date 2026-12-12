@@ -373,3 +373,17 @@ test("offline ticks are sent once", async ({ page, context }) => {
   const list = await (await page.request.get(`${base}/list`)).json();
   expect(list.boughtToday).toHaveLength(2);
 });
+
+test("offline: a new page opens the app from the service worker", async ({ page, context }) => {
+  await signUpAndEnter(page, "Nina");
+  // the worker installs on the first visit; the page that signed up was never served by it
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await context.setOffline(true);
+  const fresh = await context.newPage();
+  await fresh.goto("/");
+  await expect(fresh.getByRole("heading", { level: 1, name: "Lista" })).toBeVisible();
+  await expect(fresh.getByText(/Sem conexão/)).toBeVisible();
+  await context.setOffline(false);
+});

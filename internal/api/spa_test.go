@@ -52,7 +52,8 @@ func TestSPAFiles(t *testing.T) {
 		wantBody  string
 		wantCache string
 	}{
-		{give: "/", wantBody: "<title>spa</title>"},
+		{give: "/", wantBody: "<title>spa</title>", wantCache: "no-cache"},
+		{give: "/index.html", wantBody: "<title>spa</title>", wantCache: "no-cache"}, // no redirect to ./, which a service worker cannot use offline
 		{give: "/em-casa", wantBody: "<title>spa</title>", wantCache: "no-cache"},
 		{give: "/assets/app-1.js", wantBody: "console.log(1)", wantCache: "public, max-age=31536000, immutable"},
 		{give: "/manifest.webmanifest", wantBody: "{}"},
