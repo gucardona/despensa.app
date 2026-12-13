@@ -49,7 +49,7 @@ To report a vulnerability, use GitHub's private reporting (Security > Report a v
 **Service worker** (`web/public/sw.js`)
 
 - Scope is `/`. It handles only same-origin `GET` requests, and it never touches `/api/`: API answers are never cached by the worker, so one user's data cannot be served to another from the Cache Storage.
-- It caches the app shell (`/`, `/index.html`) and the hashed files under `/assets/`, in a cache named after the build. Pages go network first, so a deploy reaches the user on the next load; the cached copy is used only when there is no connection. Old caches are deleted when a new worker activates.
+- It caches the app shell at `/` only (never a redirected or non-HTML response), the hashed files under `/assets/` that the shell names, and, when they exist, `/icon.svg` and the manifest, in a cache named after the build. Page loads go network first, so a deploy reaches the user on the next load; the cached shell is used when there is no connection or when the network takes more than 4 s to answer. `/api/*` and non-`GET` requests are never handled by the worker, so no authenticated data enters its caches. Old caches are deleted when a new worker activates.
 - The cached shell contains no user data. What the app shows offline comes from the per-user cache in localStorage above.
 
 **Tenancy**
