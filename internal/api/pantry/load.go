@@ -34,9 +34,17 @@ func parseDate(s string) (time.Time, error) {
 // the casa settings, their units and the diet entries of non-archived items in three queries, however many
 // items there are.
 func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int64, itemIDs []int64, today time.Time) (map[int64]forecast.Result, error) {
+	out, _, err := s.loadForecastsAndContent(ctx, q, casaID, itemIDs, today)
+	return out, err
+}
+
+// loadForecastsAndContent is loadForecasts that also returns, per item, the sum of the content of its
+// unfinished units in base units, taken from the same units query.
+func (s *Handler) loadForecastsAndContent(ctx context.Context, q httpx.Querier, casaID int64, itemIDs []int64, today time.Time) (map[int64]forecast.Result, map[int64]int64, error) {
 	out := make(map[int64]forecast.Result, len(itemIDs))
+	content := make(map[int64]int64, len(itemIDs))
 	if len(itemIDs) == 0 {
-		return out, nil
+		return out, content, nil
 	}
 	in, args := placeholders(casaID, itemIDs)
 
@@ -47,7 +55,7 @@ func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int
 		FROM items i JOIN casa_settings cs ON cs.casa_id = i.casa_id
 		WHERE i.casa_id = ? AND i.id IN (`+in+`)`, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close() //nolint:errcheck,gosec // read-only rows
 	for rows.Next() {
@@ -55,20 +63,20 @@ func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int
 		var src, casaSrc string
 		fi := &forecast.Input{Today: today}
 		if err := rows.Scan(&id, &fi.YieldBp, &fi.UnitContent, &fi.Weighed, &src, &casaSrc, &fi.PeriodDays); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		fi.ItemSource, fi.CasaSource = forecast.Source(src), forecast.Source(casaSrc)
 		inputs[id] = fi
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	urows, err := q.QueryContext(ctx, `
 		SELECT id, item_id, content, origin, acquired_on, finished_on, COALESCE(finish_seq, 0), COALESCE(end_reason, '')
 		FROM units WHERE casa_id = ? AND item_id IN (`+in+`)`, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer urows.Close() //nolint:errcheck,gosec // read-only rows
 	for urows.Next() {
@@ -77,22 +85,25 @@ func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int
 		var finished *string
 		var u forecast.Unit
 		if err := urows.Scan(&u.ID, &itemID, &u.Content, &u.Origin, &acquired, &finished, &u.FinishSeq, &u.EndReason); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if u.AcquiredOn, err = parseDate(acquired); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if finished != nil {
 			if u.FinishedOn, err = parseDate(*finished); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		if fi := inputs[itemID]; fi != nil {
 			fi.Units = append(fi.Units, u)
+			if u.FinishedOn.IsZero() {
+				content[itemID] += u.Content
+			}
 		}
 	}
 	if err := urows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	drows, err := q.QueryContext(ctx, `
@@ -100,27 +111,27 @@ func (s *Handler) loadForecasts(ctx context.Context, q httpx.Querier, casaID int
 		FROM diet_entries d JOIN items i ON i.id = d.item_id
 		WHERE d.casa_id = ? AND i.archived_at IS NULL AND d.item_id IN (`+in+`)`, args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer drows.Close() //nolint:errcheck,gosec // read-only rows
 	for drows.Next() {
 		var itemID int64
 		var e forecast.DietEntry
 		if err := drows.Scan(&itemID, &e.Amount, &e.DaysPerWeek); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if fi := inputs[itemID]; fi != nil {
 			fi.Diet = append(fi.Diet, e)
 		}
 	}
 	if err := drows.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	for id, fi := range inputs {
 		out[id] = forecast.Compute(*fi)
 	}
-	return out, nil
+	return out, content, nil
 }
 
 // Forecasts computes the forecast of each item in itemIDs (items of the casa) for the packages that

@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ToastProvider } from "../ui/Toast";
 import { Ctx } from "../app/context";
+import { loadQuery, saveQuery } from "../lib/cache";
 import { appCtx, mockFetch } from "../test/fixtures";
 import { Settings } from "./Settings";
 
@@ -164,6 +165,19 @@ describe("Settings: Aparência and Sair", () => {
     expect(await screen.findByText("tela de login")).toBeTruthy();
     expect(fetch.mock.calls[0][0]).toBe("/api/auth/logout");
     expect(fetch.mock.calls[0][1]!.method).toBe("POST");
+  });
+
+  it("signing out wipes this user's cached data, and nobody else's", async () => {
+    saveQuery(localStorage, 1, ["casa", 1, "list"], {}, 1);
+    saveQuery(localStorage, 2, ["casa", 1, "list"], {}, 1);
+    localStorage.setItem("despensa:user", "1");
+    mockFetch({ status: 204 });
+    const user = renderSettings();
+    await user.click(screen.getByRole("button", { name: "Sair" }));
+    expect(await screen.findByText("tela de login")).toBeTruthy();
+    expect(loadQuery(localStorage, 1, ["casa", 1, "list"])).toBeNull();
+    expect(loadQuery(localStorage, 2, ["casa", 1, "list"])).not.toBeNull();
+    expect(localStorage.getItem("despensa:user")).toBeNull();
   });
 
   it("signing out works even if the call fails (offline)", async () => {

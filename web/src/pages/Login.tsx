@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 import { ApiError, api, generalError } from "../api/client";
+import { browserStorage, forgetLastUser } from "../lib/cache";
 
 export function Login() {
   const [register, setRegister] = useState(false);
@@ -30,6 +31,7 @@ export function Login() {
     setBusy(true);
     try {
       await api.post(register ? "/auth/register" : "/auth/login", register ? { name, email, password, ...(mode === "code" ? { inviteCode } : {}) } : { email, password });
+      forgetLastUser(browserStorage());
       qc.clear();
       navigate("/", { replace: true });
     } catch (err) {

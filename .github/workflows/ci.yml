@@ -135,7 +135,7 @@ jobs:
   # No dependency cache here: this job builds the production binary, and a cache written by
   # another workflow run must not be able to change what ships.
   build:
-    needs: [backend, vuln, web, e2e]
+    needs: [backend, zizmor, lint, vuln, web, e2e]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:

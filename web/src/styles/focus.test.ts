@@ -47,15 +47,6 @@ describe("rings that used to be missing or clipped", () => {
     expect(css).toMatch(/\.segmented\s*\{[^}]*padding:\s*3px/);
     expect(css).toMatch(/\.segmented button:focus-visible\s*\{[^}]*outline-offset:\s*0/);
   });
-
-  for (const box of [".category-grid", ".emoji-tabs"]) {
-    it(`${box} scrolls, so it pads 4px (offset 2px + width 2px) for the rings of the items at its edges`, () => {
-      const body = new RegExp(`${box.replace(".", "\\.")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? "";
-      expect(body).toMatch(/overflow-[xy]:\s*auto/);
-      expect(body).toMatch(/(^|;)\s*padding:\s*4px/);
-      expect(body).toMatch(/scroll-padding:\s*4px/);
-    });
-  }
 });
 
 describe("a stacked row (a long label on its own line, above a full-width input)", () => {
@@ -71,11 +62,5 @@ describe("a stacked row (a long label on its own line, above a full-width input)
   it("is a modifier of the same rows, so it keeps their ring and dividers: no stacked rule touches outline, box-shadow or borders", () => {
     expect(stacked.length).toBeGreaterThan(0);
     for (const r of stacked) expect(r.body, r.selector).not.toMatch(/outline|box-shadow|border/);
-  });
-});
-
-describe("a date field inside a row", () => {
-  it("does not draw its own ring inside the ring of its row: one ring, not two", () => {
-    expect(css).toMatch(/\.date-input:focus-visible\s*\{[^}]*outline:\s*none/);
   });
 });

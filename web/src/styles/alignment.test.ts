@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(join(__dirname, "..", "styles.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, ""); // comments are not rules
 const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
 
-// where the design system allows centered text: empty states, the icon preview, the amount of the quick-add sheet,
-// the category tiles, the title of a picker, the emoji grid, the day numbers under the ruler ticks and an icon in its fixed column
-const CENTERED_OK = [".empty", ".preview", ".amount", ".cat-tile", ".picker-head", ".emoji-grid", ".ruler-axis", ".row .emoji"];
+// where the design system allows centered text: empty states, the amount of the quick-add sheet,
+// the title of a picker and an icon in its fixed column
+const CENTERED_OK = [".empty", ".amount", ".picker-head", ".row .emoji"];
 
 describe("alignment rule", () => {
   it("text is centered only where the spec allows it", () => {

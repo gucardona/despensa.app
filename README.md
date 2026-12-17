@@ -4,14 +4,19 @@
 
 A household pantry. It tracks what is in the house by unit, forecasts when each item runs out from the diet and from how fast units are really used, and writes the shopping list for the next trip. One Go binary serves the API and the web app, and the data lives in a single SQLite file.
 
-This is the skeleton: sign-in, casas with members and roles, live updates and the app shell (Lista, Em casa, Dieta). The pantry itself lands in the next changes (see `docs/superpowers/specs/`).
+The design is in `docs/superpowers/specs/`.
 
 ## What it does
 
+- Em casa: every item by purchase unit ("2 pacotes · 10 kg"), with how many days it lasts
+- Dieta: what the household eats at each meal, which gives a daily rate per item
+- Lista: the shopping list for the next 7 days (configurable), computed from the diet, from how fast units were really used, and from what is at home. Tick an item at the market to record the purchase
+- "Comprei", "Acabou um" and ticking the list also work without signal: they wait on the phone and are sent when the connection is back, once each
+- A built-in catalog of generic pantry items in Portuguese, so adding one takes a search and a tap
 - Casas with members and roles (owner, editor, reader)
 - Sign-up by invite code and sessions in an httpOnly cookie
 - Live updates across tabs, devices and members, without reloading (SSE on `/api/events`)
-- A phone-first web app, installable as a PWA
+- A phone-first web app, installable as a PWA, with a service worker that opens it offline
 
 ## Stack
 
@@ -24,10 +29,12 @@ This is the skeleton: sign-in, casas with members and roles, live updates and th
 
 ```text
 cmd/despensa/         main: config, database, server and background jobs
-internal/api/         HTTP wiring and middleware, with one package per area: casa, auth, and httpx for the shared plumbing
+internal/api/         HTTP wiring and middleware, with one package per area: casa, auth, pantry (items, list, quick ops), diet, and httpx for the shared plumbing
+internal/catalog/     the built-in catalog (catalog.json) and accent-insensitive search
 internal/config/      environment variables
 internal/db/          schema.sql, migrations, opening and backing up the database
 internal/events/      event bus behind SSE
+internal/forecast/    days left and quantity to buy, from the diet and from measured consumption
 web/                  web app (web/dist is embedded in the binary)
 docs/                 design docs, plans and operations
 ```
@@ -59,18 +66,23 @@ The server listens on `:8002`. Check it with `curl localhost:8002/healthz`.
 | `DESPENSA_DEV` | `false` | allows CORS from `localhost:5173` |
 | `DESPENSA_INVITE_CODE` | empty | a fixed sign-up code accepted after the first account (at least 8 characters). Optional: the usual way is single-use codes from `despensa invite [duration]` (on the server, `sudo despensa-invite`, after installing the script as root: see `docs/ops/vdi-setup.md`). With neither, sign-up closes after the first user |
 
+## Catalog
+
+The catalog is `internal/catalog/catalog.json`, embedded in the binary: one entry per generic item (`key`, `name`, `category`, `measure`, `unitName`, `unitContent`, optional `yieldBp` and `aliases`). A new catalog entry is a PR to `internal/catalog/catalog.json`; `go test ./internal/catalog` checks the format.
+
 ## Tests
 
 ```bash
 # backend
 go vet ./...
 go test -race ./...
+golangci-lint run   # checks only what the branch adds
 
 # web app (inside web/)
 npm run lint        # Biome
 npm run typecheck
 npm test            # unit and component tests
-npm run build && npm run e2e   # browser against the real Go binary, desktop and phone
+npm run build && npm run e2e   # browser against the real Go binary, desktop and phone (needs `npx playwright install chromium` once)
 ```
 
 CI runs all of this, plus `gofmt`, `golangci-lint`, `govulncheck`, `npm audit`, zizmor and CodeQL.

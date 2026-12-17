@@ -7,9 +7,12 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
 import { ApiError } from "./api/client";
 import { App } from "./app/App";
+import { registerServiceWorker } from "./lib/sw";
 import { applyStoredTheme } from "./lib/theme";
 
 applyStoredTheme();
+// the app shell offline; only in production builds, so development always runs fresh code
+window.addEventListener("load", () => registerServiceWorker(navigator, __BUILD_SHA__, import.meta.env.PROD));
 
 const queryClient = new QueryClient({
   defaultOptions: {

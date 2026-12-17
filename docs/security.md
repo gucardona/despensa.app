@@ -32,6 +32,31 @@ To report a vulnerability, use GitHub's private reporting (Security > Report a v
 - Every casa route goes through `RequireCasa` (`internal/api/casa/access.go`), which checks membership and a minimum role (reader, editor, owner) before the handler runs.
 - Sign-up closes after the first user unless there is an invite code. Codes are single-use and stored hashed.
 
+**Quick operations** (`internal/api/pantry/op.go`)
+
+- "Comprei", "Acabou um", stock changes and list entries are ops: each carries a client-made `opId` (8 to 64 letters, digits or hyphens) and goes through `POST /api/casas/{casaID}/ops` or its single-op routes. The server keeps the result of every op by `(casa_id, op_id)`, so a retry returns the stored answer and changes nothing. That is what makes it safe for the app to resend after a lost connection.
+- The date of an op is the day it happened, not the day it arrived. It must lie between today minus 30 days and today in the server's time zone, so a phone that was offline for a week still works and a forged date far in the past or future is rejected.
+- Ops need the editor role. A reader's requests are refused before the handler runs, and an op never names a casa in its body: the casa comes from the path and is checked against the session.
+- Quantities and contents are bounded (1 to 99 units, a content up to 1,000,000 base units) and checked on the server, whatever the client sent.
+
+**Outbox and cache on the phone** (`web/src/lib/outbox.ts`, `web/src/lib/cache.ts`)
+
+- Ops that could not be sent wait in `localStorage` under `despensa:outbox:<userId>`, and cached answers under `despensa:cache:v1:<userId>:...`. Both are keyed by user, so a second person on the same phone never sends the first one's queue or sees their data.
+- Signing out wipes the user's cached answers and forgets them as the last user. Their outbox stays, so a tick made at the market is not lost, and is sent only when that same user signs in again. If the session has expired, the flush stops and keeps the queue.
+- localStorage is readable by any script on the origin. The CSP blocks inline and third-party scripts, but an XSS bug would expose the cache and the queue. The cache holds item names, quantities, the list and the diet, and also the signed-in user (`me`) and the casa's members, with their names and e-mails. It holds no password or token; the session cookie is `HttpOnly` and out of reach.
+- A queued op is only a request. The server still validates it, applies the role check and ignores a duplicate `opId`, so editing the queue by hand gives no more than the same person could do through the API.
+
+**Service worker** (`web/public/sw.js`)
+
+- Scope is `/`. It handles only same-origin `GET` requests, and it never touches `/api/`: API answers are never cached by the worker, so one user's data cannot be served to another from the Cache Storage.
+- It caches the app shell at `/` only (never a redirected or non-HTML response), the hashed files under `/assets/` that the shell names, and, when they exist, `/icon.svg` and the manifest, in a cache named after the build. Page loads go network first, so a deploy reaches the user on the next load; the cached shell is used when there is no connection or when the network takes more than 4 s to answer. `/api/*` and non-`GET` requests are never handled by the worker, so no authenticated data enters its caches. Old caches are deleted when a new worker activates.
+- The cached shell contains no user data. What the app shows offline comes from the per-user cache in localStorage above.
+
+**Tenancy**
+
+- A casa is the unit of isolation. Every pantry, diet and list route sits under `/api/casas/{casaID}/...` and goes through `RequireCasa`, with the minimum role: reader to read, editor to change items, the diet and the list, owner for settings and members. Items, units, purchases, ops and diet entries all carry `casa_id`, and queries filter by it.
+- The live-update stream (`/api/events`) is per user and carries no data, only a "changed" notice; the app then refetches through the normal, role-checked routes.
+
 **Data**
 
 - SQLite on the server, with daily local backups (see [ops/vdi-setup.md](ops/vdi-setup.md)).

@@ -8,7 +8,7 @@ export interface AppCtx {
   setCasaId: (id: number) => void;
   members: Member[];
   canEdit: boolean;
-  /** Opens "Comprei", the quick purchase sheet. Nothing is wired to it yet. */
+  /** Opens "Comprei", the quick purchase sheet (the "+" and the N key do the same). */
   openAdd: () => void;
 }
 

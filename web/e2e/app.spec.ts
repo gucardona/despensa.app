@@ -269,3 +269,181 @@ test("a person changes the provisional password and signs in with the new one", 
   await page.getByRole("button", { name: "Entrar" }).click();
   await expect(lista(page)).toBeVisible();
 });
+
+/** Today in the server's time zone (DESPENSA_TZ defaults to America/Sao_Paulo), as the API reads dates. */
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
+
+/** Opens the "Comprei" sheet from the "+" (the other layout's button is in the DOM but hidden). */
+const openComprei = (page: Page) => page.getByRole("button", { name: "Comprei" }).locator("visible=true").first().click();
+
+test("pantry flow", async ({ page }) => {
+  await signUpAndEnter(page, "Marta");
+
+  // + → "arr" → Arroz → Comprei 2
+  await openComprei(page);
+  const sheet = page.getByRole("dialog", { name: "Comprei" });
+  await sheet.getByRole("combobox", { name: "Buscar item" }).fill("arr");
+  await sheet.getByRole("option", { name: /^Arroz\b/ }).first().click();
+  await sheet.getByRole("button", { name: "Mais um" }).click();
+  await sheet.getByRole("button", { name: "Comprei", exact: true }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Arroz · 2 pacotes na compra de hoje" })).toBeVisible();
+
+  // Em casa shows what is at home
+  const nav = page.getByRole("navigation", { name: "Navegação" });
+  await nav.getByRole("link", { name: "Em casa" }).click();
+  const arroz = page.locator(".pantry-row", { hasText: "Arroz" });
+  await expect(arroz).toContainText("2 pacotes · 10 kg");
+
+  // Acabou um → 1 pacote
+  await arroz.getByRole("button", { name: "Acabou um: Arroz" }).click();
+  await expect(arroz).toContainText("1 pacote");
+  await expect(arroz).not.toContainText("2 pacotes");
+
+  // Dieta → Almoço → Arroz 200 g
+  await nav.getByRole("link", { name: "Dieta" }).click();
+  await page.getByRole("button", { name: "Adicionar à dieta: Almoço" }).click();
+  const diet = page.getByRole("dialog", { name: "Adicionar à dieta" });
+  await diet.getByRole("combobox", { name: "Buscar item" }).fill("arr");
+  await diet.getByRole("option", { name: /^Arroz\b/ }).first().click();
+  await diet.getByLabel("Quantidade (g)").fill("200");
+  await diet.getByRole("button", { name: "Salvar" }).click();
+  await expect(page.getByRole("button", { name: /Arroz/ }).filter({ hasText: "200 g" })).toBeVisible();
+
+  // the last pacote runs out: with 200 g a day in the diet, Arroz is now on the list
+  await nav.getByRole("link", { name: "Em casa" }).click();
+  await arroz.getByRole("button", { name: "Acabou um: Arroz" }).click();
+  await nav.getByRole("link", { name: "Lista" }).click();
+  await expect(page.getByText(/^Para 7 dias/)).toBeVisible();
+  const row = page.locator(".pantry-row", { hasText: "Arroz" });
+  await expect(row).toBeVisible();
+
+  // tick Arroz → toast, and Desfazer brings it back to the list
+  await row.getByRole("button", { name: "Marcar Arroz como comprado" }).click();
+  const toast = page.getByRole("status").filter({ hasText: "na compra de hoje" });
+  await expect(toast).toBeVisible();
+  await expect(row).toHaveCount(0);
+  await toast.getByRole("button", { name: "Desfazer" }).click();
+  await expect(page.locator(".pantry-row", { hasText: "Arroz" })).toBeVisible();
+});
+
+test("offline ticks are sent once", async ({ page, context }) => {
+  await signUpAndEnter(page, "Otavio");
+
+  // two items on the list through the API (manual entries), then the list screen online
+  const me = await (await page.request.get("/api/me")).json();
+  const base = `/api/casas/${me.casas[0].id}`;
+  for (const name of ["Feijão", "Café"]) {
+    const made = await page.request.post(`${base}/items`, { data: { name, category: "Mercearia", measure: "count", unitName: "un", unitContent: 1 } });
+    expect(made.ok()).toBeTruthy();
+    const { id } = await made.json();
+    const added = await page.request.post(`${base}/list`, { data: { opId: `e2e-${name === "Café" ? "cafe" : "feijao"}-${Date.now()}`, itemId: id, occurredOn: today(), quantity: 1 } });
+    expect(added.ok()).toBeTruthy();
+  }
+  await page.reload();
+  await expect(lista(page)).toBeVisible();
+  const tickButton = (name: string) => page.getByRole("button", { name: `Marcar ${name} como comprado` });
+  await expect(tickButton("Feijão")).toBeVisible();
+  await expect(tickButton("Café")).toBeVisible();
+
+  // the worker must be controlling the page before the network goes away, or the reload below has nothing to open from
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  await expect(tickButton("Feijão")).toBeVisible();
+
+  await context.setOffline(true);
+  await tickButton("Feijão").click();
+  await tickButton("Café").click();
+  await expect(page.getByText("2 alterações para enviar")).toBeVisible();
+
+  // reload with no network: the page opens from the worker and the queue is still there
+  await page.reload();
+  await expect(lista(page)).toBeVisible();
+  await expect(page.getByText("2 alterações para enviar")).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByText("2 alterações para enviar")).toBeHidden({ timeout: 45_000 });
+
+  // each tick reached the server exactly once
+  await expect.poll(async () => (await (await page.request.get(`${base}/list`)).json()).boughtToday.length).toBe(2);
+  await page.reload();
+  await expect(lista(page)).toBeVisible();
+  const list = await (await page.request.get(`${base}/list`)).json();
+  expect(list.boughtToday).toHaveLength(2);
+  // one unit each at home: a purchase applied twice would show 2
+  const items: { name: string; unitsAtHome: number }[] = await (await page.request.get(`${base}/items`)).json();
+  expect(Object.fromEntries(items.map((i) => [i.name, i.unitsAtHome]))).toEqual({ Feijão: 1, Café: 1 });
+});
+
+test("offline: a new page opens the app from the service worker", async ({ page, context }) => {
+  await signUpAndEnter(page, "Nina");
+  // the worker installs on the first visit; the page that signed up was never served by it
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await context.setOffline(true);
+  const fresh = await context.newPage();
+  await fresh.goto("/");
+  await expect(fresh.getByRole("heading", { level: 1, name: "Lista" })).toBeVisible();
+  await expect(fresh.getByText(/Sem conexão/)).toBeVisible();
+  await context.setOffline(false);
+});
+
+test("offline: Acabou um, the item sheet's stock and the + search of a cached item", async ({ page, context }) => {
+  await signUpAndEnter(page, "Paula");
+  const me = await (await page.request.get("/api/me")).json();
+  const base = `/api/casas/${me.casas[0].id}`;
+  const made = await page.request.post(`${base}/items`, { data: { name: "Farinha", category: "Mercearia", measure: "count", unitName: "un", unitContent: 1 } });
+  const { id } = await made.json();
+  const bought = await page.request.post(`${base}/items/${id}/purchase`, { data: { opId: `e2e-farinha-${Date.now()}`, occurredOn: today(), quantity: 2 } });
+  expect(bought.ok()).toBeTruthy();
+
+  // Em casa online once (its answer is kept), under the worker's control
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+  const nav = page.getByRole("navigation", { name: "Navegação" });
+  await nav.getByRole("link", { name: "Em casa" }).click();
+  const row = page.locator(".pantry-row", { hasText: "Farinha" });
+  await expect(row).toContainText("2 un");
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name: "Em casa" })).toBeVisible();
+
+  // Acabou um: 2 → 1
+  await row.getByRole("button", { name: "Acabou um: Farinha" }).click();
+  await expect(page.getByText("1 alteração para enviar")).toBeVisible();
+
+  // the item sheet opens from the cache; stock 1 → 3
+  await row.getByRole("button", { name: /^Farinha/ }).click();
+  const sheet = page.getByRole("dialog", { name: "Item" });
+  await expect(sheet.getByRole("heading", { name: "Farinha" })).toBeVisible();
+  await expect(sheet.getByText("Item não encontrado")).toHaveCount(0);
+  await sheet.getByRole("button", { name: "Ajustar estoque" }).click();
+  await sheet.getByRole("button", { name: "Uma unidade a mais" }).click();
+  await sheet.getByRole("button", { name: "Uma unidade a mais" }).click();
+  await sheet.getByRole("button", { name: "Salvar estoque" }).click();
+  await sheet.getByRole("button", { name: "Fechar" }).click();
+  await expect(page.getByText("2 alterações para enviar")).toBeVisible();
+
+  // + finds the cached item without the server, and buys one more: 3 → 4
+  await openComprei(page);
+  const comprei = page.getByRole("dialog", { name: "Comprei" });
+  await comprei.getByRole("combobox", { name: "Buscar item" }).fill("fari");
+  await expect(comprei.getByText(/Sem conexão/)).toBeVisible();
+  await comprei.getByRole("option", { name: /^Farinha/ }).click();
+  await comprei.getByRole("button", { name: "Comprei", exact: true }).click();
+  await expect(page.getByText("3 alterações para enviar")).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByText(/alterações? para enviar/)).toBeHidden({ timeout: 45_000 });
+  await expect.poll(async () => {
+    const items: { name: string; unitsAtHome: number }[] = await (await page.request.get(`${base}/items`)).json();
+    return items.find((i) => i.name === "Farinha")?.unitsAtHome;
+  }).toBe(4);
+});

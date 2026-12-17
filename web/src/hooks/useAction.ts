@@ -32,14 +32,3 @@ export function useAction() {
   }
   return { run, busy, error };
 }
-
-/** A toast's "Desfazer" that recreates what was deleted with `recreate`; the sheet is gone by then, so a failure is told in a toast. */
-export function useUndo() {
-  const { casa } = useApp();
-  const refresh = useRefresh();
-  const toast = useToast();
-  return (recreate: () => Promise<unknown>) => ({
-    label: "Desfazer",
-    run: () => void recreate().then(() => refresh(casa.id), (e) => toast(errorMessage(e))),
-  });
-}

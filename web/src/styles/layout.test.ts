@@ -10,10 +10,6 @@ describe("small phones", () => {
     expect(css).toMatch(/\.tab-label\s*\{[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*white-space:\s*nowrap/);
   });
 
-  it("the month title stays on one line and scales down", () => {
-    expect(css).toMatch(/\.month-title\s*\{[^}]*font-size:\s*clamp\([^}]*white-space:\s*nowrap/);
-  });
-
   it("sheets size by the dynamic viewport, with a vh fallback", () => {
     expect(css).toMatch(/dialog\.sheet\s*\{[^}]*max-height:\s*92vh;\s*max-height:\s*92dvh/);
     expect(css).toMatch(/dialog\.sheet\s*\{[^}]*height:\s*100vh;\s*height:\s*100dvh/);
@@ -32,22 +28,14 @@ describe("tap targets", () => {
   });
 });
 
-describe("the pie on the overview", () => {
-  it("sits in a card, centered without text-align, side by side with its legend when the card is wide", () => {
-    expect(css).toMatch(/\.chart-card\s*\{[^}]*container-type:\s*inline-size/);
-    expect(css).toMatch(/\.chart-card \.chart-pie\s*\{[^}]*justify-self:\s*center[^}]*max-width:\s*200px/);
-    expect(css).toMatch(/@container \(min-width: \d+px\)\s*\{\s*\.chart-card \.chart\s*\{[^}]*grid-template-columns/);
-  });
-
-  it("the card styling is scoped to the overview, so a chart in a chat bubble gets no card", () => {
-    const chartRules = [...css.matchAll(/([^{}]+)\{[^{}]*\}/g)].map((m) => m[1].trim()).filter((s) => /\.chart/.test(s) && /container-type|background:\s*var\(--surface\)/.test(s));
-    expect(chartRules.every((s) => s.startsWith(".chart-card"))).toBe(true);
+describe("rows with a single text column", () => {
+  it("a row whose only child is the text spans every column instead of the 28px emoji one", () => {
+    expect(css).toMatch(/\.row > \.pantry-text:only-child\s*\{[^}]*grid-column:\s*1\s*\/\s*-1/);
   });
 });
 
-describe("money that leaves is red", () => {
-  it("the 'Saiu' total and its dot use the over color, as 'Entrou' uses the income color", () => {
-    expect(css).toMatch(/\.flows \.out b\s*\{[^}]*color:\s*var\(--over\)/);
-    expect(css).toMatch(/\.flows \.out::before\s*\{[^}]*background:\s*var\(--over\)/);
+describe("read-only controls", () => {
+  it("a disabled segmented control looks inactive", () => {
+    expect(css).toMatch(/\.segmented button:disabled\s*\{[^}]*opacity:/);
   });
 });
