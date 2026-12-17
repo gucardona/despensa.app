@@ -1,0 +1,117 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Navigate, Outlet, useNavigate } from "react-router";
+import { ApiError, api, isUnauthenticated } from "../api/client";
+import { useEvents, useMe, useMembers } from "../api/queries";
+import type { Casa } from "../api/types";
+import { ErrorBoundary } from "../ui/ErrorBoundary";
+import { Sidebar } from "./Sidebar";
+import { TabBar } from "./TabBar";
+import { ToastProvider } from "../ui/Toast";
+import { Ctx, type AppCtx } from "./context";
+
+function readCasaId() {
+  try {
+    return Number(localStorage.getItem("casaId")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCasaId(id: number) {
+  try {
+    localStorage.setItem("casaId", String(id));
+  } catch {
+    // no storage available: only lasts for this session
+  }
+}
+
+export function Shell() {
+  const me = useMe();
+  const [storedId, setStoredId] = useState(readCasaId);
+
+  const casas = me.data?.casas ?? [];
+  const casa = casas.find((c) => c.id === storedId) ?? casas[0];
+  const casaId = casa?.id ?? 0;
+
+  const members = useMembers(casaId);
+  useEvents(!!me.data);
+
+  const canEdit = casa?.role !== "reader";
+
+  const ctx = useMemo<AppCtx | null>(() => {
+    if (!me.data || !casa || !members.data) return null;
+    return {
+      user: me.data.user,
+      casa,
+      casas,
+      setCasaId: (id) => {
+        setStoredId(id);
+        saveCasaId(id);
+      },
+      members: members.data,
+      canEdit,
+      openAdd: () => undefined, // "Comprei" is wired in the pantry change
+    };
+  }, [me.data, casa, casas, members.data, canEdit]);
+
+  if (isUnauthenticated(me.error)) return <Navigate to="/login" replace />;
+  if (me.error) return <Failed onRetry={() => me.refetch()} />;
+  if (me.data && casas.length === 0) {
+    const create = async () => {
+      const c = await api.post<Casa>("/casas", { name: "Pessoal" });
+      setStoredId(c.id);
+      saveCasaId(c.id);
+      await me.refetch();
+    };
+    return <Failed message="Você não participa de nenhuma casa." onCreate={create} />;
+  }
+  if (members.error) {
+    return <Failed onRetry={() => { void members.refetch(); }} />;
+  }
+  if (!ctx) return <div className="main"><div className="skeleton" /><div className="skeleton" style={{ width: "40%" }} /></div>;
+
+  return (
+    <ToastProvider>
+      <Ctx.Provider value={ctx}>
+        <div className="app">
+          <Sidebar onAdd={ctx.openAdd} />
+          <main className="main"><ErrorBoundary><Outlet /></ErrorBoundary></main>
+        </div>
+        <TabBar onAdd={ctx.openAdd} />
+      </Ctx.Provider>
+    </ToastProvider>
+  );
+}
+
+/** A screen the app cannot show: says why and always offers a way out (sign out), plus retry or creating a casa when they apply. */
+function Failed({ message, onRetry, onCreate }: { message?: string; onRetry?: () => void; onCreate?: () => Promise<void> }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function signOut() {
+    await api.post("/auth/logout").catch(() => undefined);
+    qc.clear();
+    navigate("/login", { replace: true });
+  }
+  async function create() {
+    setBusy(true);
+    setError("");
+    try {
+      await onCreate?.();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Sem conexão. Tente de novo.");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="main empty">
+      <p>{message ?? "Não foi possível carregar seus dados. Confira a conexão e tente de novo."}</p>
+      {onRetry && <button type="button" className="btn" onClick={onRetry}>Tentar de novo</button>}
+      {onCreate && <button type="button" className="btn" disabled={busy} onClick={() => void create()}>Criar casa</button>}
+      {error && <p className="error" role="alert">{error}</p>}
+      <button type="button" className="btn ghost" onClick={() => void signOut()}>Sair</button>
+    </div>
+  );
+}
